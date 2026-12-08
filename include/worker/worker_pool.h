@@ -1,0 +1,48 @@
+#ifndef WORKER_POOL_H
+#define WORKER_POOL_H
+
+#include "queue/job_queue.h"
+#include "worker/job_executor.h"
+
+#include <condition_variable>
+#include <cstddef>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include <string>
+#include <memory>
+
+class WorkerPool : public JobExecutor
+{
+private:
+    JobQueue& queue;
+
+    std::mutex pool_mutex;
+    std::condition_variable job_available;
+    std::condition_variable all_jobs_completed;
+
+    bool stopping = false;
+    size_t active_workers = 0;
+
+    std::vector<std::thread> workers;
+
+    void worker_loop(size_t worker_number);
+
+    long long execute_job(const Job& job);
+
+public:
+    WorkerPool(JobQueue& queue, size_t worker_count);
+
+    ~WorkerPool();
+
+    WorkerPool(const WorkerPool&) = delete;
+    WorkerPool& operator=(const WorkerPool&) = delete;
+
+    void submit(std::shared_ptr<Job> job) override;
+
+    void wait_idle() override;
+
+    void shutdown();
+};
+
+#endif
