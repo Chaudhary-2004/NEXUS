@@ -1,153 +1,75 @@
-<<<<<<< HEAD
-NEXUS (Networked Execution and Unified Scheduling)
-=======
 # NEXUS Distributed Compute Engine
 
-NEXUS is a C++20 distributed job execution system. It is designed to
-execute jobs locally using worker threads or worker processes, and
-remotely through TCP-connected workers.
+NEXUS (Networked Execution and Unified Scheduling) is a C++20 distributed job execution system designed to execute computational tasks locally using worker threads or worker processes, and remotely through TCP-connected workers.
+
+The system provides a unified job execution interface, priority-based scheduling, process monitoring, generic job execution results, and network-based communication between distributed workers.
 
 ## Features
 
--   **Job management:** Jobs have an ID, type, priority, payload,
-    status, attempt count, and result/error information.
--   **Priority queue:** Jobs are queued according to their priority.
--   **Thread-based execution:** A `WorkerPool` executes jobs using
-    multiple threads.
--   **Process-based execution:** A `ProcessPool` executes jobs in
-    separate processes and monitors workers for failures.
--   **Crash recovery:** The process pool can detect a worker-process
-    failure and recover/retry its assigned work.
--   **Executor abstraction:** `JobExecutor` provides a common interface
-    for the local execution backends.
--   **TCP communication:** A TCP client and server provide communication
-    between the distributed server and remote workers.
--   **Network protocol:** Messages use a common header and typed message
-    payloads.
--   **Serialization:** Worker registrations, job assignments, and job
-    results can be serialized and deserialized for network transmission.
--   **Remote workers:** Remote workers register with the server, receive
-    assigned jobs, execute them, and return results.
--   **Graceful shutdown:** Worker and server shutdown paths close
-    sockets and join their threads.
+- **Job Management:** Jobs contain an ID, type, priority, payload, status, attempt count, and execution result/error information.
+- **Priority Queue:** Jobs are queued according to their priority.
+- **Thread-Based Execution:** `WorkerPool` executes jobs concurrently using multiple worker threads.
+- **Process-Based Execution:** `ProcessPool` executes jobs in separate processes and monitors workers for failures.
+- **Crash Recovery:** The process pool detects worker-process failures and supports recovery and retry of assigned work.
+- **Executor Abstraction:** `JobExecutor` provides a common interface for different execution backends.
+- **Job Scheduling:** `JobScheduler` manages job submission, tracking, and execution through the executor interface.
+- **Generic Job Execution:** A shared `JobRunner` executes different job types using a common execution interface.
+- **TCP Communication:** TCP clients and servers provide communication between the distributed server and remote workers.
+- **Network Protocol:** Messages use a common protocol with typed message payloads.
+- **Serialization:** Worker registrations, job assignments, and generic job results can be serialized and deserialized for network transmission.
+- **Remote Workers:** Remote workers register with the server, receive job assignments, execute jobs, and return results.
+- **Generic Execution Results:** Results contain an exit code, standard output, error information, optional numeric results, and generated output-file paths.
+- **Graceful Shutdown:** Worker and server shutdown paths close sockets and join their threads.
 
-## Project structure
+## Supported Job Types
 
-``` text
+NEXUS currently supports eight job types:
+
+| Job Type | Description |
+|---|---|
+| `SUM_RANGE` | Calculates the sum of an inclusive numerical range. |
+| `PYTHON_SCRIPT` | Executes a Python script with command-line arguments. |
+| `ML_TRAINING` | Executes a machine-learning training script. |
+| `ML_INFERENCE` | Executes a machine-learning inference script. |
+| `DATA_PROCESSING` | Executes a data-processing task. |
+| `NATIVE_EXECUTABLE` | Executes a compiled native program. |
+| `CODE_COMPILATION` | Compiles source code using a specified compiler. |
+| `AUTOMATED_TESTING` | Executes an automated test command. |
+
+The same generic execution mechanism is used by the local worker and process execution backends and the remote worker execution path.
+
+## Project Structure
+
+```text
 NEXUS_Distributed_Compute_Engine/
+│
 ├── include/
-│   ├── core/          # Job definitions
+│   ├── core/          # Job definitions and execution results
 │   ├── queue/         # Job queue declarations
-│   ├── scheduler/     # Scheduler declarations
-│   ├── worker/        # Executor and worker-pool declarations
-│   └── network/       # TCP, protocol, remote-worker and server declarations
+│   ├── scheduler/     # Job scheduler declarations
+│   ├── worker/        # Worker pools, executor and job runner
+│   └── network/       # TCP, protocol, server and remote worker declarations
+│
 ├── src/
 │   ├── core/          # Job implementation
 │   ├── queue/         # Job queue implementation
-│   ├── scheduler/     # Scheduler implementation
-│   ├── worker/        # Thread/process execution implementations
-│   └── network/       # Networking and distributed execution implementations
-├── tests/             # Test-related files
-├── main.cpp           # Test/demo entry point
+│   ├── scheduler/     # Job scheduler implementation
+│   ├── worker/        # Worker pools and job execution implementation
+│   ├── network/       # Networking and distributed execution implementation
+│   └── main.cpp       # Test/demo entry point
+│
+├── tests/             # Test scripts, sample programs and test data
+│
 ├── Makefile
 └── README.md
 ```
 
-## Current job type
+## Architecture Overview
 
-The current implementation supports `SUM_RANGE` jobs. A job contains a
-start and end value, and the worker calculates the sum of the inclusive
-range.
-
-For example:
-
-``` text
-SUM_RANGE(1, 100) = 5050
-```
-
-The protocol and job structures currently reflect this supported job
-type. Additional job types can be introduced by extending the job
-payloads, execution logic, and serialization.
-
-## Build requirements
-
--   Linux
--   A C++ compiler with C++20 support (for example, `g++`)
--   GNU Make
--   POSIX threads and sockets (provided by the Linux environment)
-
-## Build
-
-From the project root:
-
-``` bash
-make
-```
-
-The Makefile compiles the source files and creates:
-
-``` text
-build/nexus
-```
-
-To remove generated build files:
-
-``` bash
-make clean
-```
-
-## Run
-
-Run the test/demo executable:
-
-``` bash
-./build/nexus
-```
-
-Or use the Makefile target:
-
-``` bash
-make run
-```
-
-The current test suite contains 23 tests covering job validation and
-lifecycle, queue behavior, thread/process execution, process recovery,
-TCP communication, protocol serialization, remote worker registration,
-and remote job execution.
-
-A successful run ends with:
-
-``` text
-===== ALL NEXUS TESTS PASSED =====
-```
-
-## Distributed execution flow
-
-At a high level, remote execution follows this sequence:
-
-1.  The distributed server starts and listens on its configured TCP
-    port.
-2.  A remote worker connects to the server.
-3.  The worker sends a registration message containing its worker ID.
-4.  The server validates the registration and replies with a
-    registration acknowledgement.
-5.  The server assigns a job to a registered worker.
-6.  The worker receives and deserializes the job assignment.
-7.  The worker executes the job.
-8.  The worker serializes and sends the job result to the server.
-9.  The server matches the result to the active job and updates the
-    original job's status and result.
-
-The protocol defines message types for registration, registration
-acknowledgement, job assignment, job result, heartbeat, shutdown, and
-errors.
-
-## Architecture overview
-
-``` text
+```text
                          NEXUS
                            |
-                    JobScheduler
+                     JobScheduler
                            |
                        JobExecutor
                            |
@@ -160,36 +82,122 @@ errors.
                                Remote Worker(s)
 ```
 
-`WorkerPool`, `ProcessPool`, and `DistributedServer` provide different
-execution backends through the `JobExecutor` interface. The distributed
-backend communicates with remote workers over TCP.
+- `JobScheduler` manages job submission and tracking.
+- `JobExecutor` provides a common execution interface.
+- `WorkerPool` executes jobs using multiple threads.
+- `ProcessPool` executes jobs using separate processes.
+- `DistributedServer` dispatches jobs to remote workers through TCP.
+- `RemoteWorker` receives assignments, executes jobs, and sends results back.
+- `JobRunner` provides shared execution logic for the supported job types.
 
-## Notes and current scope
+## Distributed Execution Flow
 
--   The current remote execution path supports the implemented
-    `SUM_RANGE` job type.
--   The server currently dispatches a job to a selected registered
-    worker; this is an initial distributed execution implementation
-    rather than a production-grade cluster scheduler.
--   The project is currently focused on its Linux/POSIX environment.
--   Authentication, encrypted transport, persistent job storage, and
-    production deployment hardening are not claimed as implemented
-    features.
+Remote execution follows this sequence:
 
-## Future improvements
+1. The distributed server starts and listens on its configured TCP port.
+2. A remote worker connects to the server.
+3. The worker sends a registration message containing its worker ID.
+4. The server validates the registration and responds with an acknowledgement.
+5. The server assigns a job to a registered worker.
+6. The worker receives and deserializes the job assignment.
+7. The worker executes the job using the shared `JobRunner`.
+8. The worker serializes and sends the execution result to the server.
+9. The server matches the result to the active job and updates the original job's status and result.
+
+The network protocol defines message types for worker registration, registration acknowledgement, job assignment, job result, heartbeat, shutdown, and errors.
+
+## Build Requirements
+
+- Linux
+- C++ compiler with C++20 support (for example, `g++`)
+- GNU Make
+- POSIX threads and sockets
+- Python 3 for Python-based job execution and related tests
+
+## Build
+
+From the project root:
+
+```bash
+make
+```
+
+The Makefile compiles the C++ source files and creates:
+
+```text
+build/nexus
+```
+
+To remove generated build files:
+
+```bash
+make clean
+```
+
+## Run
+
+Execute the test/demo program:
+
+```bash
+./build/nexus
+```
+
+Or use the Makefile target:
+
+```bash
+make run
+```
+
+## Testing
+
+The project currently contains **37 tests** covering the core functionality and execution backends.
+
+The test suite covers:
+
+- Job creation, validation, and lifecycle management.
+- Priority-based job queue behavior.
+- Thread-based execution using `WorkerPool`.
+- Process-based execution using `ProcessPool`.
+- Worker failure detection and recovery scenarios.
+- Job scheduling and executor abstraction.
+- TCP client-server communication.
+- Protocol message serialization and deserialization.
+- Remote worker registration and job execution.
+- Generic execution results and failure handling.
+- Python script execution.
+- Machine-learning training and inference.
+- Data-processing tasks.
+- Native executable execution.
+- Code compilation.
+- Automated testing.
+- Execution of compiled programs using `WorkerPool`.
+
+A successful test run ends with:
+
+```text
+===== ALL NEXUS TESTS PASSED =====
+```
+
+## Current Scope and Limitations
+
+- NEXUS is currently developed for Linux/POSIX environments.
+- The distributed server dispatches jobs to registered workers using an initial worker-selection mechanism.
+- The implementation is not yet a production-grade cluster scheduler.
+- Remote execution has been verified with SUM_RANGE and PYTHON_SCRIPT jobs; the remaining job types still require individual end-to-end TCP verification.
+- Authentication, encrypted network transport, persistent job storage, and production deployment hardening are not currently implemented.
+
+## Future Improvements
 
 Possible extensions include:
 
--   Add more job types and payload formats.
--   Improve worker selection and load balancing.
--   Add worker health monitoring and heartbeat timeouts.
--   Add retry and reassignment policies for remote-worker failures.
--   Add authentication and encrypted network communication.
--   Add persistent job metadata and result storage.
--   Build a user interface for submitting jobs and monitoring workers.
+- Improve worker selection and load balancing.
+- Add worker health monitoring and heartbeat timeouts.
+- Improve retry and reassignment policies for remote-worker failures.
+- Add authentication and encrypted network communication.
+- Add persistent job metadata and result storage.
+- Improve monitoring and execution metrics.
+- Build a web-based dashboard for job submission and worker monitoring.
 
 ## Author
 
-Developed as a systems programming project using C++20, POSIX
-processes/threads, and TCP networking.
->>>>>>> a2d1dc7 (Implement distributed job execution and generic job results)
+Developed as a systems programming project using C++20, POSIX processes and threads, and TCP networking.
