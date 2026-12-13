@@ -15,6 +15,12 @@
 #include <poll.h>
 #include <signal.h>
 
+#include <vector>
+#include <algorithm>
+#include <cstring>
+#include <cerrno>
+#include <sys/wait.h>
+#include <unistd.h>
 // ==================================================
 // Helper functions
 // ==================================================
@@ -253,6 +259,7 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
             std::cout.flush();
             _exit(1);
         }
+
         ProcessResultMessage result{};
 
         std::strncpy(
@@ -262,40 +269,325 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
 
         try
         {
-            if (msg.job_type != static_cast<int>(JobType::SUM_RANGE))
-                throw std::runtime_error(
-                    "Unsupported job type");
+            // ==========================================
+            // SUM_RANGE
+            // ==========================================
 
-            if (msg.start > msg.end)
-                throw std::runtime_error(
-                    "Invalid SUM_RANGE payload");
-
-            long long sum = 0;
-
-            for (long long i = msg.start;; ++i)
+            if (msg.job_type == static_cast<int>(JobType::SUM_RANGE))
             {
-                // Check positive overflow.
-                if (i > 0 && sum > LLONG_MAX - i)
-                    throw std::overflow_error(
-                        "SUM_RANGE overflow");
+                if (msg.start > msg.end)
+                    throw std::runtime_error("Invalid SUM_RANGE payload");
 
-                // Check negative overflow.
-                if (i < 0 && sum < LLONG_MIN - i)
-                    throw std::overflow_error(
-                        "SUM_RANGE overflow");
+                long long sum = 0;
 
-                sum += i;
+                for (long long i = msg.start;; ++i)
+                {
+                    if (i > 0 && sum > LLONG_MAX - i)
+                        throw std::overflow_error("SUM_RANGE overflow");
 
-                if (i == msg.end)
-                    break;
+                    if (i < 0 && sum < LLONG_MIN - i)
+                        throw std::overflow_error("SUM_RANGE overflow");
+
+                    sum += i;
+
+                    if (i == msg.end)
+                        break;
+                }
+
+                result.success = 1;
+                result.exit_code = 0;
+                result.has_numeric_result = 1;
+                result.numeric_result = sum;
+
+                std::strncpy(
+                    result.output,
+                    "SUM_RANGE completed successfully",
+                    MAX_OUTPUT_SIZE - 1);
             }
 
-            result.success = 1;
-            result.result = sum;
+            // ==========================================
+            // GENERIC EXECUTABLE JOBS
+            // ==========================================
+
+            else
+            {
+                // Check whether this job type uses
+                // the generic executable representation.
+
+                bool executable_job =
+                    msg.job_type ==
+                        static_cast<int>(JobType::NATIVE_EXECUTABLE) ||
+                    msg.job_type ==
+                        static_cast<int>(JobType::PYTHON_SCRIPT) ||
+                    msg.job_type ==
+                        static_cast<int>(JobType::ML_TRAINING) ||
+                    msg.job_type ==
+                        static_cast<int>(JobType::ML_INFERENCE) ||
+                    msg.job_type ==
+                        static_cast<int>(JobType::DATA_PROCESSING) ||
+                    msg.job_type ==
+                        static_cast<int>(JobType::CODE_COMPILATION) ||
+                    msg.job_type ==
+                        static_cast<int>(JobType::AUTOMATED_TESTING);
+
+                if (!executable_job)
+                    throw std::runtime_error("Unsupported job type");
+
+                // --------------------------------------
+                // Validate executable path
+                // --------------------------------------
+
+                if (!has_null_terminator(
+                        msg.executable_path,
+                        MAX_EXECUTABLE_PATH))
+                    throw std::runtime_error("Invalid executable path");
+
+                std::string path(msg.executable_path);
+
+                if (path.empty())
+                    throw std::runtime_error("Executable path is empty");
+
+                // --------------------------------------
+                // Validate argument count
+                // --------------------------------------
+
+                if (msg.argument_count < 0 ||
+                    msg.argument_count >
+                        static_cast<int>(MAX_EXECUTABLE_ARGS))
+                    throw std::runtime_error("Invalid argument count");
+
+                // --------------------------------------
+                // Construct argv
+                // --------------------------------------
+
+                std::vector<std::string> args;
+
+                // argv[0] is conventionally the executable name.
+                args.push_back(path);
+
+                for (int i = 0; i < msg.argument_count; i++)
+                {
+                    if (!has_null_terminator(
+                            msg.arguments[i],
+                            MAX_EXECUTABLE_ARG_SIZE))
+                        throw std::runtime_error(
+                            "Invalid executable argument");
+
+                    args.emplace_back(msg.arguments[i]);
+                }
+
+                // execvp() requires an array of char pointers
+                // ending with nullptr.
+
+                std::vector<char *> argv;
+
+                for (auto &a : args)
+                    argv.push_back(a.data());
+
+                argv.push_back(nullptr);
+
+                // --------------------------------------
+                // Create output pipe
+                // --------------------------------------
+
+                int output_pipe[2];
+
+                if (pipe(output_pipe) == -1)
+                    throw std::runtime_error(
+                        "Failed to create output pipe");
+
+                // --------------------------------------
+                // Create child process
+                // --------------------------------------
+
+                pid_t pid = fork();
+
+                if (pid == -1)
+                {
+                    close(output_pipe[0]);
+                    close(output_pipe[1]);
+
+                    throw std::runtime_error("fork() failed");
+                }
+
+                // ======================================
+                // CHILD PROCESS
+                // ======================================
+
+                if (pid == 0)
+                {
+                    close(output_pipe[0]);
+
+                    if (msg.job_type ==
+                        static_cast<int>(JobType::AUTOMATED_TESTING))
+                    {
+                        if (!has_null_terminator(
+                                msg.working_directory,
+                                MAX_WORKING_DIRECTORY))
+                        {
+                            _exit(126);
+                        }
+
+                        if (msg.working_directory[0] == '\0' ||
+                            chdir(msg.working_directory) == -1)
+                        {
+                            const char *error = "chdir() failed\n";
+
+                            write(output_pipe[1], error, strlen(error));
+
+                            close(output_pipe[1]);
+
+                            _exit(126);
+                        }
+                    }
+                    // Redirect stdout and stderr.
+                    if (dup2(output_pipe[1], STDOUT_FILENO) == -1 ||
+                        dup2(output_pipe[1], STDERR_FILENO) == -1)
+                    {
+                        const char *error = "dup2() failed\n";
+
+                        write(
+                            output_pipe[1],
+                            error,
+                            strlen(error));
+
+                        close(output_pipe[1]);
+
+                        _exit(126);
+                    }
+
+                    close(output_pipe[1]);
+
+                    // The executed program does not need
+                    // the worker's communication pipes.
+                    close(read_fd);
+                    close(write_fd);
+
+                    // Replace this child process with
+                    // the requested executable.
+                    execvp(path.c_str(), argv.data());
+
+                    // Reached only if execvp() fails.
+                    const char *error = "execvp() failed\n";
+
+                    write(STDERR_FILENO, error, strlen(error));
+
+                    _exit(127);
+                }
+
+                // ======================================
+                // PARENT WORKER PROCESS
+                // ======================================
+
+                close(output_pipe[1]);
+
+                size_t output_size = 0;
+                char buffer[256];
+
+                // Capture stdout and stderr.
+                while (true)
+                {
+                    ssize_t n = read(
+                        output_pipe[0],
+                        buffer,
+                        sizeof(buffer));
+
+                    if (n > 0)
+                    {
+                        size_t available =
+                            MAX_OUTPUT_SIZE - 1 - output_size;
+
+                        size_t copy_size =
+                            std::min(
+                                available,
+                                static_cast<size_t>(n));
+
+                        if (copy_size > 0)
+                        {
+                            std::memcpy(
+                                result.output + output_size,
+                                buffer,
+                                copy_size);
+
+                            output_size += copy_size;
+                        }
+                    }
+                    else if (n == 0)
+                    {
+                        break;
+                    }
+                    else if (errno == EINTR)
+                    {
+                        continue;
+                    }
+                    else
+                    {
+                        close(output_pipe[0]);
+
+                        throw std::runtime_error(
+                            "Failed to read executable output");
+                    }
+                }
+
+                close(output_pipe[0]);
+
+                result.output[output_size] = '\0';
+
+                // --------------------------------------
+                // Wait for child process
+                // --------------------------------------
+
+                int status = 0;
+                pid_t waited;
+
+                do
+                {
+                    waited = waitpid(pid, &status, 0);
+                } while (waited == -1 && errno == EINTR);
+
+                if (waited == -1)
+                    throw std::runtime_error("waitpid() failed");
+
+                // --------------------------------------
+                // Determine execution status
+                // --------------------------------------
+
+                if (WIFEXITED(status))
+                {
+                    result.exit_code = WEXITSTATUS(status);
+                }
+                else if (WIFSIGNALED(status))
+                {
+                    result.exit_code = 128 + WTERMSIG(status);
+                }
+                else
+                {
+                    result.exit_code = 1;
+                }
+
+                result.has_numeric_result = 0;
+
+                result.success =
+                    (result.exit_code == 0) ? 1 : 0;
+
+                if (result.success == 0)
+                {
+                    std::string error =
+                        "Executable failed with exit code " +
+                        std::to_string(result.exit_code);
+
+                    std::strncpy(
+                        result.error,
+                        error.c_str(),
+                        MAX_ERROR_SIZE - 1);
+                }
+            }
         }
         catch (const std::exception &e)
         {
             result.success = 0;
+            result.exit_code = 1;
+            result.has_numeric_result = 0;
 
             std::strncpy(
                 result.error,
@@ -303,6 +595,7 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                 MAX_ERROR_SIZE - 1);
         }
 
+        // Send the result back to the coordinator.
         if (!write_full(write_fd, &result, sizeof(result)))
             break;
     }
@@ -352,11 +645,10 @@ void ProcessPool::dispatch_jobs()
 
         const auto &id = job->get_spec().id;
 
-        // Validate job ID before execution.
-        if (id.empty() || id.size() >= MAX_JOB_ID)
+        auto reject_job = [&](const std::string &error)
         {
             job->mark_running("coordinator");
-            job->mark_failed("Invalid or excessively long job ID");
+            job->mark_failed(error);
 
             {
                 std::lock_guard<std::mutex> lock(pool_mutex);
@@ -366,29 +658,239 @@ void ProcessPool::dispatch_jobs()
             }
 
             all_jobs_completed.notify_all();
+        };
+
+        // Validate job ID.
+        if (id.empty() || id.size() >= MAX_JOB_ID ||
+            id.find('\0') != std::string::npos)
+        {
+            reject_job("Invalid or excessively long job ID");
             continue;
         }
 
         ProcessJobMessage msg{};
 
         msg.command = PROCESS_EXECUTE;
-        msg.job_type =
-            static_cast<int>(job->get_spec().type);
+        msg.job_type = static_cast<int>(job->get_spec().type);
 
         std::strncpy(
             msg.job_id,
             id.c_str(),
             MAX_JOB_ID - 1);
 
+        // --------------------------------------------------
+        // Helper: serialize a generic executable command
+        // --------------------------------------------------
+
+        auto prepare_executable =
+            [&](const std::string &path,
+                const std::vector<std::string> &args) -> bool
+        {
+            if (path.empty() ||
+                path.size() >= MAX_EXECUTABLE_PATH ||
+                path.find('\0') != std::string::npos)
+                return false;
+
+            if (args.size() > MAX_EXECUTABLE_ARGS)
+                return false;
+
+            for (const auto &a : args)
+            {
+                if (a.size() >= MAX_EXECUTABLE_ARG_SIZE ||
+                    a.find('\0') != std::string::npos)
+                    return false;
+            }
+
+            std::strncpy(
+                msg.executable_path,
+                path.c_str(),
+                MAX_EXECUTABLE_PATH - 1);
+
+            msg.argument_count = static_cast<int>(args.size());
+
+            for (size_t i = 0; i < args.size(); i++)
+            {
+                std::strncpy(
+                    msg.arguments[i],
+                    args[i].c_str(),
+                    MAX_EXECUTABLE_ARG_SIZE - 1);
+            }
+
+            return true;
+        };
+
+        bool prepared = true;
+
+        const auto &payload = job->get_spec().payload;
+
+        // --------------------------------------------------
+        // SUM_RANGE
+        // --------------------------------------------------
+
         if (job->get_spec().type == JobType::SUM_RANGE)
         {
-            const auto &payload =
-                std::get<SumPayload>(job->get_spec().payload);
+            const auto &p = std::get<SumPayload>(payload);
 
-            msg.start = payload.start;
-            msg.end = payload.end;
+            msg.start = p.start;
+            msg.end = p.end;
         }
 
+        // --------------------------------------------------
+        // NATIVE_EXECUTABLE
+        // --------------------------------------------------
+
+        else if (job->get_spec().type == JobType::NATIVE_EXECUTABLE)
+        {
+            const auto &p =
+                std::get<NativeExecutablePayload>(payload);
+
+            prepared = prepare_executable(
+                p.executable_path,
+                p.arguments);
+        }
+
+        // --------------------------------------------------
+        // PYTHON_SCRIPT
+        // --------------------------------------------------
+
+        else if (job->get_spec().type == JobType::PYTHON_SCRIPT)
+        {
+            const auto &p = std::get<PythonPayload>(payload);
+
+            std::vector<std::string> args;
+
+            args.push_back(p.script_path);
+
+            args.insert(
+                args.end(),
+                p.arguments.begin(),
+                p.arguments.end());
+
+            prepared = prepare_executable(
+                "/usr/bin/python3",
+                args);
+        }
+
+        // --------------------------------------------------
+        // ML_TRAINING
+        // --------------------------------------------------
+
+        else if (job->get_spec().type == JobType::ML_TRAINING)
+        {
+            const auto &p = std::get<MLTrainingPayload>(payload);
+
+            std::vector<std::string> args;
+
+            args.push_back(p.script_path);
+            args.push_back(p.dataset_path);
+            args.push_back(p.model_output_path);
+
+            args.insert(
+                args.end(),
+                p.parameters.begin(),
+                p.parameters.end());
+
+            prepared = prepare_executable(
+                "/usr/bin/python3",
+                args);
+        }
+
+        // --------------------------------------------------
+        // ML_INFERENCE
+        // --------------------------------------------------
+
+        else if (job->get_spec().type == JobType::ML_INFERENCE)
+        {
+            const auto &p = std::get<MLInferencePayload>(payload);
+
+            std::vector<std::string> args;
+
+            args.push_back(p.script_path);
+            args.push_back(p.model_path);
+            args.push_back(p.input_path);
+
+            prepared = prepare_executable(
+                "/usr/bin/python3",
+                args);
+        }
+
+        // --------------------------------------------------
+        // DATA_PROCESSING
+        // --------------------------------------------------
+
+        else if (job->get_spec().type == JobType::DATA_PROCESSING)
+        {
+            const auto &p = std::get<DataProcessingPayload>(payload);
+
+            std::vector<std::string> args;
+
+            args.push_back(p.script_path);
+            args.push_back(p.input_path);
+            args.push_back(p.output_path);
+
+            prepared = prepare_executable(
+                "/usr/bin/python3",
+                args);
+        }
+        else if (job->get_spec().type == JobType::CODE_COMPILATION)
+        {
+            const auto &p = std::get<CompilationPayload>(payload);
+
+            std::vector<std::string> args;
+
+            args.push_back(p.source_path);
+            args.push_back("-o");
+            args.push_back(p.output_path);
+
+            prepared = prepare_executable(
+                p.compiler,
+                args);
+        }
+
+        else if (job->get_spec().type == JobType::AUTOMATED_TESTING)
+        {
+            const auto &p = std::get<TestingPayload>(payload);
+
+            if (p.test_command.empty() ||
+                p.test_command.find('\0') != std::string::npos ||
+                p.working_directory.empty() ||
+                p.working_directory.size() >= MAX_WORKING_DIRECTORY ||
+                p.working_directory.find('\0') != std::string::npos)
+            {
+                prepared = false;
+            }
+            else
+            {
+                std::vector<std::string> args;
+
+                args.push_back("-c");
+                args.push_back(p.test_command);
+
+                prepared = prepare_executable("/bin/sh", args);
+
+                if (prepared)
+                {
+                    std::strncpy(
+                        msg.working_directory,
+                        p.working_directory.c_str(),
+                        MAX_WORKING_DIRECTORY - 1);
+                }
+            }
+        }
+        else
+        {
+            prepared = false;
+        }
+
+        // Reject unsupported or invalid payloads.
+        if (!prepared)
+        {
+            reject_job(
+                "Unsupported job type or invalid executable payload");
+            continue;
+        }
+
+        // Assign job to worker.
         job->mark_running(
             "process-" + std::to_string(worker.pid));
 
@@ -401,7 +903,6 @@ void ProcessPool::dispatch_jobs()
 
             if (job->get_status() == JobStatus::RETRYING)
             {
-                // Keep outstanding count unchanged.
                 queue.push(job);
             }
             else
@@ -455,10 +956,7 @@ void ProcessPool::collect_results()
     if (fds.empty())
         return;
 
-    int ready = poll(
-        fds.data(),
-        fds.size(),
-        100);
+    int ready = poll(fds.data(), fds.size(), 100);
 
     if (ready < 0)
     {
@@ -473,38 +971,48 @@ void ProcessPool::collect_results()
 
     for (size_t i = 0; i < fds.size(); i++)
     {
-        if (!(fds[i].revents &
-              (POLLIN | POLLHUP | POLLERR)))
+        if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR)))
             continue;
 
         auto &worker = workers[worker_indices[i]];
 
         ProcessResultMessage result{};
 
-        bool received =
-            read_full(
-                worker.read_fd,
-                &result,
-                sizeof(result));
+        bool received = read_full(
+            worker.read_fd,
+            &result,
+            sizeof(result));
 
         auto job = worker.current_job;
 
         bool valid_result =
             received &&
             job &&
-            has_null_terminator(
-                result.job_id,
-                MAX_JOB_ID) &&
-            bounded_string(
-                result.job_id,
-                MAX_JOB_ID) == job->get_spec().id &&
-            (result.success == 0 || result.success == 1);
+            has_null_terminator(result.job_id, MAX_JOB_ID) &&
+            bounded_string(result.job_id, MAX_JOB_ID) ==
+                job->get_spec().id &&
+            (result.success == 0 || result.success == 1) &&
+            (result.has_numeric_result == 0 ||
+             result.has_numeric_result == 1) &&
+            has_null_terminator(result.output, MAX_OUTPUT_SIZE) &&
+            has_null_terminator(result.error, MAX_ERROR_SIZE);
 
         if (job)
         {
             if (valid_result && result.success == 1)
             {
-                job->mark_succeeded(result.result);
+                JobExecutionResult r;
+
+                r.exit_code = result.exit_code;
+                r.output = bounded_string(
+                    result.output, MAX_OUTPUT_SIZE);
+
+                if (result.has_numeric_result == 1)
+                {
+                    r.numeric_result = result.numeric_result;
+                }
+
+                job->mark_succeeded(r);
 
                 {
                     std::lock_guard<std::mutex> lock(pool_mutex);
@@ -516,36 +1024,57 @@ void ProcessPool::collect_results()
                 std::cout << "Process " << worker.pid
                           << " completed job "
                           << result.job_id
-                          << " | Result: "
-                          << result.result << '\n';
+                          << " | Result: ";
+
+                if (r.numeric_result.has_value())
+                    std::cout << r.numeric_result.value();
+                else
+                    std::cout << "No numeric result";
+
+                std::cout << '\n';
             }
+
             else
             {
-                std::string error;
+                JobExecutionResult r;
 
                 if (!received)
                 {
-                    error = "Worker process disconnected";
+                    r.exit_code = 1;
+                    r.error = "Worker process disconnected";
                 }
                 else if (!valid_result)
                 {
-                    error = "Invalid result received from worker";
+                    r.exit_code = 1;
+                    r.error = "Invalid result received from worker";
                 }
                 else
                 {
-                    error = bounded_string(
+                    r.exit_code = result.exit_code;
+
+                    r.output = bounded_string(
+                        result.output,
+                        MAX_OUTPUT_SIZE);
+
+                    r.error = bounded_string(
                         result.error,
                         MAX_ERROR_SIZE);
 
-                    if (error.empty())
-                        error = "Worker reported an unspecified error";
+                    if (result.has_numeric_result == 1)
+                    {
+                        r.numeric_result = result.numeric_result;
+                    }
+
+                    if (r.error.empty())
+                    {
+                        r.error = "Worker reported an unspecified error";
+                    }
                 }
 
-                job->mark_failed(error);
+                job->mark_failed(r);
 
                 if (job->get_status() == JobStatus::RETRYING)
                 {
-                    // Keep outstanding count unchanged.
                     queue.push(job);
 
                     std::cout << "Requeued job "
@@ -562,7 +1091,7 @@ void ProcessPool::collect_results()
                 std::cerr << "Process " << worker.pid
                           << " failed job "
                           << job->get_spec().id
-                          << " | " << error << '\n';
+                          << " | " << r.error << '\n';
             }
         }
 

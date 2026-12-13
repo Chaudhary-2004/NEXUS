@@ -1,12 +1,17 @@
+
 #include "worker/worker_pool.h"
+#include "worker/job_runner.h"
 
 #include <stdexcept>
 #include <iostream>
-#include <variant>
 
 using namespace std;
 
-WorkerPool::WorkerPool(JobQueue& q, size_t worker_count)
+// ==========================================
+// CONSTRUCTOR
+// ==========================================
+
+WorkerPool::WorkerPool(JobQueue &q, size_t worker_count)
     : queue(q)
 {
     if (worker_count == 0)
@@ -21,8 +26,7 @@ WorkerPool::WorkerPool(JobQueue& q, size_t worker_count)
             workers.emplace_back(
                 &WorkerPool::worker_loop,
                 this,
-                i + 1
-            );
+                i + 1);
         }
     }
     catch (...)
@@ -34,7 +38,7 @@ WorkerPool::WorkerPool(JobQueue& q, size_t worker_count)
 
         job_available.notify_all();
 
-        for (auto& worker : workers)
+        for (auto &worker : workers)
         {
             if (worker.joinable())
             {
@@ -46,10 +50,18 @@ WorkerPool::WorkerPool(JobQueue& q, size_t worker_count)
     }
 }
 
+// ==========================================
+// DESTRUCTOR
+// ==========================================
+
 WorkerPool::~WorkerPool()
 {
     shutdown();
 }
+
+// ==========================================
+// SUBMIT JOB
+// ==========================================
 
 void WorkerPool::submit(shared_ptr<Job> job)
 {
@@ -67,15 +79,21 @@ void WorkerPool::submit(shared_ptr<Job> job)
     job_available.notify_one();
 }
 
+// ==========================================
+// WAIT UNTIL IDLE
+// ==========================================
+
 void WorkerPool::wait_idle()
 {
     unique_lock<mutex> lock(pool_mutex);
 
     all_jobs_completed.wait(lock, [this]()
-    {
-        return queue.empty() && active_workers == 0;
-    });
+                            { return queue.empty() && active_workers == 0; });
 }
+
+// ==========================================
+// WORKER LOOP
+// ==========================================
 
 void WorkerPool::worker_loop(size_t worker_number)
 {
@@ -89,9 +107,7 @@ void WorkerPool::worker_loop(size_t worker_number)
             unique_lock<mutex> lock(pool_mutex);
 
             job_available.wait(lock, [this]()
-            {
-                return stopping || !queue.empty();
-            });
+                               { return stopping || !queue.empty(); });
 
             if (stopping && queue.empty())
             {
@@ -115,15 +131,34 @@ void WorkerPool::worker_loop(size_t worker_number)
         {
             job->mark_running(worker_id);
 
-            long long result = execute_job(*job);
+            JobExecutionResult result = execute_job(*job);
 
-            job->mark_succeeded(result);
+            if (result.exit_code == 0)
+            {
+                job->mark_succeeded(result);
 
-            cout << worker_id << " completed job "
-                 << job->get_spec().id
-                 << " | Result: " << result << "\n";
+                cout << worker_id << " completed job "
+                     << job->get_spec().id
+                     << " | Result: "
+                     << result.numeric_result.value_or(0) << "\n";
+            }
+            else
+            {
+                if (result.error.empty())
+                {
+                    result.error =
+                        "Job execution failed with exit code " +
+                        to_string(result.exit_code);
+                }
+
+                job->mark_failed(result);
+
+                cout << worker_id << " failed job "
+                     << job->get_spec().id
+                     << " | " << result.error << "\n";
+            }
         }
-        catch (const exception& e)
+        catch (const exception &e)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
@@ -161,33 +196,21 @@ void WorkerPool::worker_loop(size_t worker_number)
     }
 }
 
-long long WorkerPool::execute_job(const Job& job)
+// ==========================================
+// EXECUTE JOB
+// ==========================================
+
+JobExecutionResult WorkerPool::execute_job(const Job &job)
 {
-    switch (job.get_spec().type)
-    {
-        case JobType::SUM_RANGE:
-        {
-            const SumPayload& p =
-                get<SumPayload>(job.get_spec().payload);
-
-            long long result = 0;
-
-            for (long long i = p.start; ; i++)
-            {
-                result += i;
-
-                if (i == p.end)
-                {
-                    break;
-                }
-            }
-
-            return result;
-        }
-    }
-
-    throw runtime_error("Unsupported job type");
+    return ::run_job(
+        job.get_spec().type,
+        job.get_spec().payload
+    );
 }
+
+// ==========================================
+// SHUTDOWN
+// ==========================================
 
 void WorkerPool::shutdown()
 {
@@ -204,7 +227,7 @@ void WorkerPool::shutdown()
 
     job_available.notify_all();
 
-    for (auto& worker : workers)
+    for (auto &worker : workers)
     {
         if (worker.joinable())
         {

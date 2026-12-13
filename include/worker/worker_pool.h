@@ -28,7 +28,7 @@ private:
 
     void worker_loop(size_t worker_number);
 
-    long long execute_job(const Job& job);
+    JobExecutionResult  execute_job(const Job& job);
 
 public:
     WorkerPool(JobQueue& queue, size_t worker_count);
@@ -41,8 +41,9 @@ public:
     void submit(std::shared_ptr<Job> job) override;
 
     void wait_idle() override;
+    
 
-    void shutdown();
+    void shutdown() override;
 };
 
 #endif

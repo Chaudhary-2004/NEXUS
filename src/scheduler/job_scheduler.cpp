@@ -1,11 +1,12 @@
+
 #include "scheduler/job_scheduler.h"
 
 #include <stdexcept>
 
 using namespace std;
 
-JobScheduler::JobScheduler(WorkerPool& p)
-    : pool(p)
+JobScheduler::JobScheduler(JobExecutor& e)
+    : executor(e)
 {
 }
 
@@ -27,11 +28,10 @@ shared_ptr<Job> JobScheduler::submit_job(const JobSpec& spec)
 
     try
     {
-        pool.submit(job);
+        executor.submit(job);
     }
     catch (...)
     {
-        // Remove the registration if dispatch failed
         lock_guard<mutex> lock(scheduler_mutex);
         jobs.erase(spec.id);
         throw;
@@ -48,9 +48,7 @@ shared_ptr<Job> JobScheduler::get_job(const string& id) const
     auto it = jobs.find(id);
 
     if (it == jobs.end())
-    {
         return nullptr;
-    }
 
     return it->second;
 }
@@ -63,9 +61,17 @@ vector<shared_ptr<Job>> JobScheduler::get_all_jobs() const
     vector<shared_ptr<Job>> result;
 
     for (const auto& entry : jobs)
-    {
         result.push_back(entry.second);
-    }
 
     return result;
+}
+
+void JobScheduler::wait_idle()
+{
+    executor.wait_idle();
+}
+
+void JobScheduler::shutdown()
+{
+    executor.shutdown();
 }

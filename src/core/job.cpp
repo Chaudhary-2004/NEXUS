@@ -38,12 +38,20 @@ void Job::mark_running(const string &worker)
 
 void Job::mark_succeeded(long long value)
 {
+    JobExecutionResult r;
+    r.numeric_result = value;
+
+    mark_succeeded(r);
+}
+
+void Job::mark_succeeded(const JobExecutionResult &r)
+{
     if (status != JobStatus::RUNNING)
     {
         throw std::logic_error("Only RUNNING jobs can succeed");
     }
 
-    result = value;
+    result = r;
     error.clear();
     worker_id.clear();
     status = JobStatus::SUCCEEDED;
@@ -71,6 +79,11 @@ void Job::mark_failed(const string &message)
     }
 }
 
+void Job::mark_failed(const JobExecutionResult &r)
+{
+    result = r;
+    mark_failed(r.error);
+}
 void Job::mark_cancelled()
 {
     if (status != JobStatus::SUBMITTED &&
@@ -87,22 +100,62 @@ Job::Job(const JobSpec &s)
     : spec(s),
       status(JobStatus::SUBMITTED),
       attempt_count(0),
-      created_at(std::chrono::system_clock::now())
+      created_at(chrono::system_clock::now())
 {
-
     if (spec.max_attempts <= 0)
     {
-        throw std::invalid_argument("max_attempts must be positive");
+        throw invalid_argument("Maximum attempts must be positive");
     }
 
-    if (spec.type == JobType::SUM_RANGE)
+    switch (spec.type)
     {
-        const auto &p = std::get<SumPayload>(spec.payload);
+    case JobType::SUM_RANGE:
+    {
+        if (!holds_alternative<SumPayload>(spec.payload))
+            throw invalid_argument("Invalid payload for SUM_RANGE");
+
+        const auto &p = get<SumPayload>(spec.payload);
 
         if (p.start > p.end)
-        {
-            throw std::invalid_argument("Invalid sum range");
-        }
+            throw invalid_argument("Start cannot be greater than end");
+
+        break;
+    }
+
+    case JobType::PYTHON_SCRIPT:
+        if (!holds_alternative<PythonPayload>(spec.payload))
+            throw invalid_argument("Invalid payload for PYTHON_SCRIPT");
+        break;
+
+    case JobType::ML_TRAINING:
+        if (!holds_alternative<MLTrainingPayload>(spec.payload))
+            throw invalid_argument("Invalid payload for ML_TRAINING");
+        break;
+
+    case JobType::ML_INFERENCE:
+        if (!holds_alternative<MLInferencePayload>(spec.payload))
+            throw invalid_argument("Invalid payload for ML_INFERENCE");
+        break;
+
+    case JobType::DATA_PROCESSING:
+        if (!holds_alternative<DataProcessingPayload>(spec.payload))
+            throw invalid_argument("Invalid payload for DATA_PROCESSING");
+        break;
+
+    case JobType::NATIVE_EXECUTABLE:
+        if (!holds_alternative<NativeExecutablePayload>(spec.payload))
+            throw invalid_argument("Invalid payload for NATIVE_EXECUTABLE");
+        break;
+
+    case JobType::CODE_COMPILATION:
+        if (!holds_alternative<CompilationPayload>(spec.payload))
+            throw invalid_argument("Invalid payload for CODE_COMPILATION");
+        break;
+
+    case JobType::AUTOMATED_TESTING:
+        if (!holds_alternative<TestingPayload>(spec.payload))
+            throw invalid_argument("Invalid payload for AUTOMATED_TESTING");
+        break;
     }
 }
 
@@ -121,7 +174,7 @@ int Job::get_attempt_count() const
     return attempt_count;
 }
 
-const optional<long long> &Job::get_result() const
+const optional<JobExecutionResult> &Job::get_result() const
 {
     return result;
 }

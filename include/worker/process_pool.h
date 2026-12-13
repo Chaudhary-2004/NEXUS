@@ -14,9 +14,16 @@
 
 constexpr size_t MAX_JOB_ID = 128;
 constexpr size_t MAX_ERROR_SIZE = 256;
+constexpr size_t MAX_OUTPUT_SIZE = 1024;
+
+constexpr size_t MAX_EXECUTABLE_PATH = 512;
+constexpr size_t MAX_EXECUTABLE_ARGS = 16;
+constexpr size_t MAX_EXECUTABLE_ARG_SIZE = 256;
 
 constexpr int PROCESS_STOP = 0;
 constexpr int PROCESS_EXECUTE = 1;
+
+constexpr size_t MAX_WORKING_DIRECTORY = 512;
 
 struct ProcessJobMessage
 {
@@ -26,17 +33,35 @@ struct ProcessJobMessage
 
     char job_id[MAX_JOB_ID];
 
+    // SUM_RANGE payload
     long long start;
     long long end;
+
+    // Generic executable command
+    char executable_path[MAX_EXECUTABLE_PATH];
+
+    int argument_count;
+    char arguments[MAX_EXECUTABLE_ARGS][MAX_EXECUTABLE_ARG_SIZE];
+
+    char working_directory[MAX_WORKING_DIRECTORY];
 };
+
+
 
 struct ProcessResultMessage
 {
     int success;
+    int exit_code;
+    int has_numeric_result;
+
     char job_id[MAX_JOB_ID];
-    long long result;
+
+    long long numeric_result;
+
+    char output[MAX_OUTPUT_SIZE];
     char error[MAX_ERROR_SIZE];
 };
+
 
 struct ProcessWorker
 {
@@ -83,7 +108,7 @@ public:
 
     void submit(std::shared_ptr<Job> job) override;
     void wait_idle() override;
-    void shutdown();
+    void shutdown() override;
 };
 
 #endif

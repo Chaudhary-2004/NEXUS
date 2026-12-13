@@ -1,0 +1,28 @@
+
+# Build artifacts
+build/
+*.o
+*.a
+*.so
+
+# Executables
+nexus
+nexus_api
+
+# IDE settings
+.vscode/
+
+# Temporary files
+*.log
+*.tmp
+
+# Python generated files
+__pycache__/
+*.pyc
+
+
+# Generated test artifacts
+tests/sample_program
+tests/worker_sample_program
+tests/sample_output.txt
+tests/processed_output.txt
