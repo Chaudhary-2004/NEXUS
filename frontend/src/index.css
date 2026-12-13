@@ -1,0 +1,100 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+
+  --canvas: #0c0f0d;
+  --sidebar: #101310;
+  --topbar: rgba(12, 15, 13, 0.88);
+  --panel: #121613;
+  --panel-raised: #151a16;
+  --surface: #171c18;
+  --surface-hover: rgba(255, 255, 255, 0.035);
+  --border: #242a25;
+  --border-strong: #333b34;
+  --track: #202621;
+  --text-primary: #e7ece6;
+  --text-muted: #9aa39a;
+  --text-faint: #677168;
+  --lime: #b7ff66;
+  --lime-hover: #c9ff8c;
+  --lime-soft: rgba(183, 255, 102, 0.075);
+  --lime-border: rgba(183, 255, 102, 0.19);
+  --lime-glow: rgba(183, 255, 102, 0.19);
+  --glow: rgba(157, 223, 101, 0.055);
+  --blue: #70b9ff;
+  --blue-soft: rgba(112, 185, 255, 0.09);
+  --blue-border: rgba(112, 185, 255, 0.2);
+  --purple: #c0a3ff;
+  --purple-soft: rgba(192, 163, 255, 0.1);
+  --amber: #ffbf69;
+  --amber-soft: rgba(255, 191, 105, 0.1);
+  --danger: #ff8181;
+  --danger-bg: rgba(255, 88, 88, 0.07);
+  --danger-border: rgba(255, 115, 115, 0.23);
+  --danger-hover: rgba(255, 88, 88, 0.13);
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  color: var(--text-primary);
+  background: var(--canvas);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f4f6f1;
+  --sidebar: #ffffff;
+  --topbar: rgba(244, 246, 241, 0.9);
+  --panel: #ffffff;
+  --panel-raised: #ffffff;
+  --surface: #f5f7f3;
+  --surface-hover: rgba(18, 30, 18, 0.04);
+  --border: #e5e9e2;
+  --border-strong: #d3dbd0;
+  --track: #e9eee6;
+  --text-primary: #1c251d;
+  --text-muted: #667166;
+  --text-faint: #8a958a;
+  --lime: #4a831b;
+  --lime-hover: #3d7014;
+  --lime-soft: rgba(94, 151, 40, 0.08);
+  --lime-border: rgba(83, 135, 36, 0.23);
+  --lime-glow: rgba(99, 164, 42, 0.16);
+  --glow: rgba(105, 156, 58, 0.08);
+  --blue: #2876b5;
+  --blue-soft: rgba(40, 118, 181, 0.08);
+  --blue-border: rgba(40, 118, 181, 0.2);
+  --purple: #7751b5;
+  --purple-soft: rgba(119, 81, 181, 0.09);
+  --amber: #a96818;
+  --amber-soft: rgba(169, 104, 24, 0.09);
+  --danger: #bd3f3f;
+  --danger-bg: rgba(189, 63, 63, 0.055);
+  --danger-border: rgba(189, 63, 63, 0.2);
+  --danger-hover: rgba(189, 63, 63, 0.1);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+
+html { min-width: 320px; min-height: 100%; background: var(--canvas); }
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--canvas);
+  font-size: 13px;
+}
+
+button, input, select { font: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, tr:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+::selection { color: #14190e; background: var(--lime); }
