@@ -23,21 +23,29 @@ The dashboard uses `GET /`, `GET /jobs`, `GET /jobs/{id}`, `POST /jobs`, and `DE
 
 ## Production container
 
-Build the frontend image from this directory:
+Build and run the frontend image from the repository root:
 
 ```bash
-docker build -t nexus-frontend .
+docker build -t nexus-frontend ./frontend
+docker run --rm --name nexus-frontend -p 8080:80 nexus-frontend
 ```
 
-The current API server binds to loopback (`127.0.0.1:8080`), so run the frontend container with host networking on Linux to let its Nginx proxy reach the API:
+Open `http://localhost:8080`. The image serves the production build with Nginx and uses `/` as its URL base path. To change the frontend base path or API path at build time:
 
 ```bash
-docker run --rm --name nexus-frontend --network host \
-  -e NEXUS_API_UPSTREAM=http://127.0.0.1:8080 \
-  nexus-frontend
+docker build \
+  --build-arg VITE_BASE_PATH=/ \
+  --build-arg VITE_API_BASE_URL=/api \
+  -t nexus-frontend ./frontend
 ```
 
-Open `http://localhost` (Nginx listens on port 80). If the API is changed to bind to a non-loopback interface and is reachable on a Docker network, set `NEXUS_API_UPSTREAM` to that backend's HTTP origin instead. Nginx serves the single-page app, routes `/api/*` to the backend with the prefix removed, and falls back to `index.html` for client-side routes.
+Nginx proxies `/api/*` to `NEXUS_API_UPSTREAM` (default `http://127.0.0.1:8080`), removing the `/api` prefix, and falls back to `index.html` for client-side routes. The current API server binds to loopback (`127.0.0.1:8080`), so for the API to work with the frontend container on Linux, run it with host networking:
+
+```bash
+docker run --rm --name nexus-frontend --network host nexus-frontend
+```
+
+Then open `http://localhost` (Nginx listens on port 80). For a bridged Docker deployment, set `NEXUS_API_UPSTREAM` to the API service's reachable HTTP origin and make sure the API listens on an interface reachable from the frontend container.
 
 ## Checks
 
