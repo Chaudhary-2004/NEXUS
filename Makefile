@@ -3,45 +3,61 @@ CXX = g++
 CXXFLAGS = -Wall -Wextra -Wpedantic -std=c++20 -pthread
 INCLUDE = -Iinclude
 
-# Common NEXUS implementation files (exclude the test entry point)
-SRC = $(filter-out src/main.cpp,$(shell find src -name '*.cpp'))
+# Common implementation files
+SRC = $(filter-out src/main.cpp src/api_main.cpp,$(shell find src -name '*.cpp'))
 
 OBJ = $(SRC:src/%.cpp=build/%.o)
 
 TARGET = build/nexus
 API_TARGET = build/nexus_api
 
-all: $(TARGET)
+# Build both executables
+all: $(TARGET) $(API_TARGET)
 
-# Existing test executable
+# NEXUS main executable
 $(TARGET): $(OBJ) build/main.o
-	$(CXX) $(CXXFLAGS) $(OBJ) build/main.o -o $(TARGET)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $^ -o $@
 
-# New web API executable
+# NEXUS API executable
 $(API_TARGET): $(OBJ) build/api_main.o
-	$(CXX) $(CXXFLAGS) $(OBJ) build/api_main.o -o $(API_TARGET)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $^ -o $@
 
-# Compile common implementation files
+# Compile common source files
 build/%.o: src/%.cpp
-	mkdir -p $(dir $@)
+	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(INCLUDE) -c $< -o $@
 
-# Existing test entry point
+# Compile main entry point
 build/main.o: src/main.cpp
-	mkdir -p build
+	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(INCLUDE) -c $< -o $@
 
-# New API entry point
-build/api_main.o: api_main.cpp
-	mkdir -p build
+# Compile API entry point
+build/api_main.o: src/api_main.cpp
+	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(INCLUDE) -c $< -o $@
 
+# Run NEXUS engine
 run: $(TARGET)
+	@echo ""
+	@echo "=================================="
+	@echo "       NEXUS ENGINE STARTED"
+	@echo "=================================="
 	./$(TARGET)
 
+# Run API server
 api: $(API_TARGET)
+	@echo ""
+	@echo "=================================="
+	@echo "       NEXUS API SERVER"
+	@echo "=================================="
+	@echo "Address: http://127.0.0.1:8080"
+	@echo "=================================="
 	./$(API_TARGET)
 
+# Clean build files
 clean:
 	rm -rf build
 

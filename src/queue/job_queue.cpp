@@ -54,6 +54,33 @@ shared_ptr<Job> JobQueue::try_pop()
     return job;
 }
 
+
+bool JobQueue::cancel_job(const string& job_id)
+{
+    lock_guard<mutex> lock(queue_mutex);
+
+    // Search through the priority queue
+    auto temp = jobs;
+
+    while (!temp.empty())
+    {
+        auto job = temp.top().job;
+        temp.pop();
+
+        if (job->get_spec().id == job_id)
+        {
+            if (job->get_status() != JobStatus::QUEUED)
+                return false;
+
+            job->mark_cancelled();
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
 size_t JobQueue::size() const
 {
     lock_guard<mutex> lock(queue_mutex);

@@ -109,6 +109,7 @@ public:
     void submit(std::shared_ptr<Job> job) override;
     void wait_idle() override;
     void shutdown() override;
+    bool cancel_job(const std::string& job_id) override;
 };
 
 #endif

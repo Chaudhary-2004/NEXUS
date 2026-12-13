@@ -66,6 +66,16 @@ vector<shared_ptr<Job>> JobScheduler::get_all_jobs() const
     return result;
 }
 
+bool JobScheduler::cancel_job(const string& id)
+{
+    auto job = get_job(id);
+
+    if (!job)
+        return false;
+
+    return executor.cancel_job(id);
+}
+
 void JobScheduler::wait_idle()
 {
     executor.wait_idle();

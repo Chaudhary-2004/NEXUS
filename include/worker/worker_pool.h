@@ -39,9 +39,8 @@ public:
     WorkerPool& operator=(const WorkerPool&) = delete;
 
     void submit(std::shared_ptr<Job> job) override;
-
     void wait_idle() override;
-    
+    bool cancel_job(const std::string& job_id) override;
 
     void shutdown() override;
 };

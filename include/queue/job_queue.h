@@ -41,6 +41,7 @@ public:
     size_t size() const;
 
     bool empty() const;
+    bool cancel_job(const std::string& job_id);
 };
 
 #endif

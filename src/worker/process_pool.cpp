@@ -627,6 +627,28 @@ void ProcessPool::submit(std::shared_ptr<Job> job)
     job_available.notify_one();
 }
 
+bool ProcessPool::cancel_job(const std::string &job_id)
+{
+    std::lock_guard<std::mutex> lock(pool_mutex);
+
+    if (stopping)
+        return false;
+
+    // Attempt to cancel a job that is still in the queue.
+    bool cancelled = queue.cancel_job(job_id);
+
+    if (!cancelled)
+        return false;
+
+    // This job is no longer outstanding.
+    if (outstanding_jobs > 0)
+        --outstanding_jobs;
+
+    all_jobs_completed.notify_all();
+
+    return true;
+}
+
 // ==================================================
 // Dispatch jobs to idle workers
 // ==================================================
@@ -640,9 +662,17 @@ void ProcessPool::dispatch_jobs()
 
         auto job = queue.try_pop();
 
+        // Cancelled jobs remain physically in the priority queue.
+        // Skip them instead of trying to execute them.
+
         if (!job)
             break;
 
+        // Skip cancelled jobs
+        if (job->get_status() == JobStatus::CANCELLED)
+        {
+            continue;
+        }
         const auto &id = job->get_spec().id;
 
         auto reject_job = [&](const std::string &error)

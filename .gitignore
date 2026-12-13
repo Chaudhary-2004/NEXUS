@@ -4,6 +4,7 @@ build/
 *.o
 *.a
 *.so
+*.out
 
 # Executables
 nexus

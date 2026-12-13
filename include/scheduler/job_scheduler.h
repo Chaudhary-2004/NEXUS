@@ -25,7 +25,7 @@ public:
     std::shared_ptr<Job> submit_job(const JobSpec& spec);
 
     std::shared_ptr<Job> get_job(const std::string& id) const;
-
+    bool cancel_job(const std::string& id);
     std::vector<std::shared_ptr<Job>> get_all_jobs() const;
     void wait_idle();
     void shutdown();
