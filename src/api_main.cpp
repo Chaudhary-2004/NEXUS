@@ -9,6 +9,7 @@
 #include "queue/job_queue.h"
 #include "worker/worker_pool.h"
 #include "scheduler/job_scheduler.h"
+#include "core/job.h"
 #include <cstdint>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -110,6 +111,58 @@ string job_status_to_string(JobStatus status)
     return "UNKNOWN";
 }
 
+string job_type_to_string(JobType type)
+{
+    switch (type)
+    {
+    case JobType::SUM_RANGE: return "SUM_RANGE";
+    case JobType::PYTHON_SCRIPT: return "PYTHON_SCRIPT";
+    case JobType::ML_TRAINING: return "ML_TRAINING";
+    case JobType::ML_INFERENCE: return "ML_INFERENCE";
+    case JobType::DATA_PROCESSING: return "DATA_PROCESSING";
+    case JobType::NATIVE_EXECUTABLE: return "NATIVE_EXECUTABLE";
+    case JobType::CODE_COMPILATION: return "CODE_COMPILATION";
+    case JobType::AUTOMATED_TESTING: return "AUTOMATED_TESTING";
+    }
+
+    return "UNKNOWN";
+}
+
+nlohmann::json job_to_json(const shared_ptr<Job> &job)
+{
+    using json = nlohmann::json;
+
+    json response = {
+        {"job_id", job->get_spec().id},
+        {"operation", job_type_to_string(job->get_spec().type)},
+        {"status", job_status_to_string(job->get_status())},
+        {"attempt_count", job->get_attempt_count()},
+        {"worker_id", job->get_worker_id()},
+        {"error", job->get_error()},
+        {"result", nullptr},
+        {"exit_code", nullptr},
+        {"output", ""},
+        {"stderr", ""},
+        {"execution_error", ""},
+        {"output_files", json::array()}};
+
+    if (job->get_result().has_value())
+    {
+        const auto &result = job->get_result().value();
+
+        response["result"] = result.numeric_result
+                                 ? json(*result.numeric_result)
+                                 : json(nullptr);
+        response["exit_code"] = result.exit_code;
+        response["output"] = result.output;
+        response["stderr"] = result.standard_error;
+        response["execution_error"] = result.error;
+        response["output_files"] = result.output_files;
+    }
+
+    return response;
+}
+
 // Start the API server
 int main()
 {
@@ -190,47 +243,19 @@ int main()
         {
             (void)request;
 
-            using json = nlohmann::json;
-
             // Retrieve all registered jobs
             auto jobs = scheduler.get_all_jobs();
 
-            json job_list = json::array();
+            nlohmann::json job_list = nlohmann::json::array();
 
             // Convert each Job into JSON
             for (const auto &job : jobs)
             {
-                json item = {
-                    {"job_id", job->get_spec().id},
-                    {"status", job_status_to_string(job->get_status())},
-                    {"attempt_count", job->get_attempt_count()},
-                    {"worker_id", job->get_worker_id()},
-                    {"error", job->get_error()}};
-
-                // Include execution result if available
-                if (job->get_result().has_value())
-                {
-                    const auto &result = job->get_result().value();
-
-                    item["result"] = result.numeric_result
-                                         ? json(*result.numeric_result)
-                                         : json(nullptr);
-
-                    item["exit_code"] = result.exit_code;
-                    item["output"] = result.output;
-                    item["execution_error"] = result.error;
-                    item["output_files"] = result.output_files;
-                }
-                else
-                {
-                    item["result"] = nullptr;
-                }
-
-                job_list.push_back(item);
+                job_list.push_back(job_to_json(job));
             }
 
             // Construct final response
-            json response = {
+            nlohmann::json response = {
                 {"total", jobs.size()},
                 {"jobs", job_list}};
 
@@ -289,106 +314,177 @@ int main()
         {
             using json = nlohmann::json;
 
-            // Generate unique job IDs within this server process
+            // Generate unique job IDs within this server process.
             static atomic<uint64_t> next_job_id{1};
 
             try
             {
-                // 1. Parse incoming JSON
+                // 1. Parse incoming JSON.
                 json data = json::parse(request.body);
 
-                // 2. Validate operation
-                if (!data.contains("operation") ||
-                    !data["operation"].is_string())
+                // 2. Validate the operation field.
+                if (!data.contains("operation") || !data["operation"].is_string())
                 {
                     return HttpResponse{
-                        400,
-                        "Bad Request",
-                        "application/json",
+                        400, "Bad Request", "application/json",
                         R"({"error":"operation must be a string"})"};
                 }
 
-                string operation = data["operation"];
+                const string operation = data["operation"].get<string>();
+                JobType job_type;
+                JobPayload payload;
 
-                // 3. Currently support SUM_RANGE
-                if (operation != "SUM_RANGE")
+                // Helper: read a required, non-empty string field.
+                auto required_string = [&data](const string &key) -> string
+                {
+                    if (!data.contains(key) || !data[key].is_string() ||
+                        data[key].get<string>().empty())
+                    {
+                        throw invalid_argument(key + " must be a non-empty string");
+                    }
+                    return data[key].get<string>();
+                };
+
+                // Helper: read an optional array of strings.
+                // Missing fields are treated as an empty vector.
+                auto string_vector = [&data](const string &key) -> vector<string>
+                {
+                    vector<string> values;
+                    if (!data.contains(key))
+                        return values;
+
+                    if (!data[key].is_array())
+                        throw invalid_argument(key + " must be an array of strings");
+
+                    for (const auto &item : data[key])
+                    {
+                        if (!item.is_string())
+                            throw invalid_argument(key + " must contain only strings");
+                        values.push_back(item.get<string>());
+                    }
+                    return values;
+                };
+
+                // 3. Construct the operation-specific payload.
+                if (operation == "SUM_RANGE")
+                {
+                    job_type = JobType::SUM_RANGE;
+
+                    if (!data.contains("start") || !data["start"].is_number_integer() ||
+                        !data.contains("end") || !data["end"].is_number_integer())
+                    {
+                        throw invalid_argument("start and end must be integers");
+                    }
+
+                    const long long start = data["start"].get<long long>();
+                    const long long end = data["end"].get<long long>();
+
+                    if (start > end)
+                        throw invalid_argument("start cannot be greater than end");
+
+                    payload = SumPayload{start, end};
+                }
+                else if (operation == "PYTHON_SCRIPT")
+                {
+                    job_type = JobType::PYTHON_SCRIPT;
+                    payload = PythonPayload{
+                        required_string("script_path"),
+                        string_vector("arguments")};
+                }
+                else if (operation == "ML_TRAINING")
+                {
+                    job_type = JobType::ML_TRAINING;
+                    payload = MLTrainingPayload{
+                        required_string("script_path"),
+                        required_string("dataset_path"),
+                        required_string("model_output_path"),
+                        string_vector("parameters")};
+                }
+                else if (operation == "ML_INFERENCE")
+                {
+                    job_type = JobType::ML_INFERENCE;
+                    payload = MLInferencePayload{
+                        required_string("script_path"),
+                        required_string("model_path"),
+                        required_string("input_path")};
+                }
+                else if (operation == "DATA_PROCESSING")
+                {
+                    job_type = JobType::DATA_PROCESSING;
+                    payload = DataProcessingPayload{
+                        required_string("script_path"),
+                        required_string("input_path"),
+                        required_string("output_path")};
+                }
+                else if (operation == "NATIVE_EXECUTABLE")
+                {
+                    job_type = JobType::NATIVE_EXECUTABLE;
+                    payload = NativeExecutablePayload{
+                        required_string("executable_path"),
+                        string_vector("arguments")};
+                }
+                else if (operation == "CODE_COMPILATION")
+                {
+                    job_type = JobType::CODE_COMPILATION;
+                    payload = CompilationPayload{
+                        required_string("source_path"),
+                        required_string("output_path"),
+                        required_string("compiler")};
+                }
+                else if (operation == "AUTOMATED_TESTING")
+                {
+                    job_type = JobType::AUTOMATED_TESTING;
+                    payload = TestingPayload{
+                        required_string("test_command"),
+                        required_string("working_directory")};
+                }
+                else
                 {
                     return HttpResponse{
-                        400,
-                        "Bad Request",
-                        "application/json",
+                        400, "Bad Request", "application/json",
                         R"({"error":"Unsupported operation"})"};
                 }
 
-                // 4. Validate start and end
-                if (!data.contains("start") ||
-                    !data.contains("end") ||
-                    !data["start"].is_number_integer() ||
-                    !data["end"].is_number_integer())
-                {
-                    return HttpResponse{
-                        400,
-                        "Bad Request",
-                        "application/json",
-                        R"({"error":"start and end must be integers"})"};
-                }
-
-                long long start = data["start"].get<long long>();
-                long long end = data["end"].get<long long>();
-
-                if (start > end)
-                {
-                    return HttpResponse{
-                        400,
-                        "Bad Request",
-                        "application/json",
-                        R"({"error":"start cannot be greater than end"})"};
-                }
-
-                // 5. Construct JobSpec
-                string job_id =
+                // 4. Construct one generic JobSpec for every operation.
+                const string job_id =
                     "job-" + to_string(next_job_id.fetch_add(1));
 
                 JobSpec spec{
                     job_id,
-                    JobType::SUM_RANGE,
+                    job_type,
                     JobPriority::NORMAL,
-                    SumPayload{start, end},
+                    payload,
                     3};
 
-                // 6. Submit job to JobScheduler
+                // 5. Submit through the existing scheduler pipeline.
                 auto job = scheduler.submit_job(spec);
 
-                // 7. Construct response
+                // 6. Return the submitted job information.
                 json response = {
                     {"job_id", job->get_spec().id},
                     {"status", "SUBMITTED"},
                     {"operation", operation}};
 
                 return HttpResponse{
-                    202,
-                    "Accepted",
-                    "application/json",
-                    response.dump()};
+                    202, "Accepted", "application/json", response.dump()};
             }
             catch (const json::parse_error &)
             {
                 return HttpResponse{
-                    400,
-                    "Bad Request",
-                    "application/json",
+                    400, "Bad Request", "application/json",
                     R"({"error":"Invalid JSON"})"};
+            }
+            catch (const invalid_argument &e)
+            {
+                json response = {{"error", e.what()}};
+                return HttpResponse{
+                    400, "Bad Request", "application/json", response.dump()};
             }
             catch (const exception &e)
             {
-                json response = {
-                    {"error", e.what()}};
-
+                json response = {{"error", e.what()}};
                 return HttpResponse{
-                    500,
-                    "Internal Server Error",
-                    "application/json",
-                    response.dump()};
+                    500, "Internal Server Error", "application/json", response.dump()};
             }
         });
 
@@ -399,8 +495,6 @@ int main()
         [&scheduler](const HttpRequest &,
                      const HttpRouter::Params &params)
         {
-
-            using json = nlohmann::json;
 
             // 1. Extract job ID from URL
             string job_id = params.at("id");
@@ -417,32 +511,8 @@ int main()
                     R"({"error":"Job not found"})"};
             }
 
-            // 3. Construct response
-            json response = {
-                {"job_id", job_id},
-                {"status", job_status_to_string(job->get_status())},
-                {"attempt_count", job->get_attempt_count()},
-                {"worker_id", job->get_worker_id()},
-                {"error", job->get_error()}};
-
-            // 4. Attach execution result if available
-            if (job->get_result().has_value())
-            {
-                const auto &result = job->get_result().value();
-
-                response["result"] = result.numeric_result
-                                         ? json(*result.numeric_result)
-                                         : json(nullptr);
-
-                response["exit_code"] = result.exit_code;
-                response["output"] = result.output;
-                response["execution_error"] = result.error;
-                response["output_files"] = result.output_files;
-            }
-            else
-            {
-                response["result"] = nullptr;
-            }
+            // Both list and detail responses share the same job shape.
+            nlohmann::json response = job_to_json(job);
 
             return HttpResponse{
                 200,

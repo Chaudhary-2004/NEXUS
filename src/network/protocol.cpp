@@ -577,6 +577,7 @@ vector<uint8_t> serialize_job_result(const JobResult &result)
 
     // Standard output and error
     append_string(data, r.output);
+    append_string(data, r.standard_error);
     append_string(data, r.error);
 
     // Optional numeric result
@@ -617,6 +618,7 @@ JobResult deserialize_job_result(const vector<uint8_t> &data)
 
     // Standard output and error
     result.result.output = read_string(data, pos);
+    result.result.standard_error = read_string(data, pos);
     result.result.error = read_string(data, pos);
 
     // Optional numeric result

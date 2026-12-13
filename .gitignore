@@ -1,29 +1,53 @@
-
+# ==============================
 # Build artifacts
+# ==============================
 build/
 *.o
 *.a
 *.so
 *.out
 
-# Executables
+# ==============================
+# Compiled executables
+# ==============================
 nexus
 nexus_api
-
-# IDE settings
-.vscode/
-
-# Temporary files
-*.log
-*.tmp
-
-# Python generated files
-__pycache__/
-*.pyc
-
-
-# Generated test artifacts
 tests/sample_program
 tests/worker_sample_program
+tests/test_native
+
+# ==============================
+# IDE and editor settings
+# ==============================
+.vscode/
+
+# ==============================
+# Temporary and backup files
+# ==============================
+*.log
+*.tmp
+*.backup
+*.bak
+*~
+
+# ==============================
+# Python generated files
+# ==============================
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# ==============================
+# Node.js / React generated files
+# ==============================
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# ==============================
+# Generated test output
+# ==============================
 tests/sample_output.txt
 tests/processed_output.txt

@@ -174,7 +174,10 @@ void WorkerPool::worker_loop(size_t worker_number)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
-                job->mark_failed(e.what());
+                JobExecutionResult result;
+                result.exit_code = 1;
+                result.error = e.what();
+                job->mark_failed(result);
             }
 
             cout << worker_id << " failed job "
@@ -185,7 +188,10 @@ void WorkerPool::worker_loop(size_t worker_number)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
-                job->mark_failed("Unknown execution error");
+                JobExecutionResult result;
+                result.exit_code = 1;
+                result.error = "Unknown execution error";
+                job->mark_failed(result);
             }
         }
 

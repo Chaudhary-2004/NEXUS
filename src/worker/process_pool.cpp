@@ -267,6 +267,10 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
             msg.job_id,
             MAX_JOB_ID - 1);
 
+        std::string output;
+        std::string standard_error;
+        std::string execution_error;
+
         try
         {
             // ==========================================
@@ -299,10 +303,7 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                 result.has_numeric_result = 1;
                 result.numeric_result = sum;
 
-                std::strncpy(
-                    result.output,
-                    "SUM_RANGE completed successfully",
-                    MAX_OUTPUT_SIZE - 1);
+                output = "SUM_RANGE completed successfully";
             }
 
             // ==========================================
@@ -391,10 +392,19 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                 // --------------------------------------
 
                 int output_pipe[2];
+                int error_pipe[2];
 
                 if (pipe(output_pipe) == -1)
                     throw std::runtime_error(
                         "Failed to create output pipe");
+
+                if (pipe(error_pipe) == -1)
+                {
+                    close(output_pipe[0]);
+                    close(output_pipe[1]);
+                    throw std::runtime_error(
+                        "Failed to create error pipe");
+                }
 
                 // --------------------------------------
                 // Create child process
@@ -406,6 +416,8 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                 {
                     close(output_pipe[0]);
                     close(output_pipe[1]);
+                    close(error_pipe[0]);
+                    close(error_pipe[1]);
 
                     throw std::runtime_error("fork() failed");
                 }
@@ -417,6 +429,7 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                 if (pid == 0)
                 {
                     close(output_pipe[0]);
+                    close(error_pipe[0]);
 
                     if (msg.job_type ==
                         static_cast<int>(JobType::AUTOMATED_TESTING))
@@ -433,30 +446,33 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                         {
                             const char *error = "chdir() failed\n";
 
-                            write(output_pipe[1], error, strlen(error));
+                            write(error_pipe[1], error, strlen(error));
 
                             close(output_pipe[1]);
+                            close(error_pipe[1]);
 
                             _exit(126);
                         }
                     }
-                    // Redirect stdout and stderr.
+                    // Redirect stdout and stderr to independent pipes.
                     if (dup2(output_pipe[1], STDOUT_FILENO) == -1 ||
-                        dup2(output_pipe[1], STDERR_FILENO) == -1)
+                        dup2(error_pipe[1], STDERR_FILENO) == -1)
                     {
                         const char *error = "dup2() failed\n";
 
                         write(
-                            output_pipe[1],
+                            error_pipe[1],
                             error,
                             strlen(error));
 
                         close(output_pipe[1]);
+                        close(error_pipe[1]);
 
                         _exit(126);
                     }
 
                     close(output_pipe[1]);
+                    close(error_pipe[1]);
 
                     // The executed program does not need
                     // the worker's communication pipes.
@@ -480,58 +496,63 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                 // ======================================
 
                 close(output_pipe[1]);
+                close(error_pipe[1]);
 
-                size_t output_size = 0;
+                pollfd descriptors[] = {
+                    {output_pipe[0], POLLIN, 0},
+                    {error_pipe[0], POLLIN, 0}};
+                std::string *streams[] = {&output, &standard_error};
                 char buffer[256];
 
-                // Capture stdout and stderr.
-                while (true)
+                while (descriptors[0].fd != -1 ||
+                       descriptors[1].fd != -1)
                 {
-                    ssize_t n = read(
-                        output_pipe[0],
-                        buffer,
-                        sizeof(buffer));
-
-                    if (n > 0)
+                    int ready;
+                    do
                     {
-                        size_t available =
-                            MAX_OUTPUT_SIZE - 1 - output_size;
+                        ready = poll(descriptors, 2, -1);
+                    }
+                    while (ready == -1 && errno == EINTR);
 
-                        size_t copy_size =
-                            std::min(
-                                available,
-                                static_cast<size_t>(n));
+                    if (ready == -1)
+                        throw std::runtime_error(
+                            "Failed to poll executable output");
 
-                        if (copy_size > 0)
+                    for (size_t i = 0; i < 2; ++i)
+                    {
+                        if (descriptors[i].fd == -1 ||
+                            !(descriptors[i].revents &
+                              (POLLIN | POLLHUP | POLLERR)))
+                            continue;
+
+                        ssize_t n;
+                        do
                         {
-                            std::memcpy(
-                                result.output + output_size,
+                            n = read(
+                                descriptors[i].fd,
                                 buffer,
-                                copy_size);
+                                sizeof(buffer));
+                        }
+                        while (n == -1 && errno == EINTR);
 
-                            output_size += copy_size;
+                        if (n > 0)
+                        {
+                            streams[i]->append(buffer, static_cast<size_t>(n));
+                        }
+                        else if (n == 0)
+                        {
+                            close(descriptors[i].fd);
+                            descriptors[i].fd = -1;
+                        }
+                        else
+                        {
+                            close(descriptors[0].fd);
+                            close(descriptors[1].fd);
+                            throw std::runtime_error(
+                                "Failed to read executable output");
                         }
                     }
-                    else if (n == 0)
-                    {
-                        break;
-                    }
-                    else if (errno == EINTR)
-                    {
-                        continue;
-                    }
-                    else
-                    {
-                        close(output_pipe[0]);
-
-                        throw std::runtime_error(
-                            "Failed to read executable output");
-                    }
                 }
-
-                close(output_pipe[0]);
-
-                result.output[output_size] = '\0';
 
                 // --------------------------------------
                 // Wait for child process
@@ -576,10 +597,7 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
                         "Executable failed with exit code " +
                         std::to_string(result.exit_code);
 
-                    std::strncpy(
-                        result.error,
-                        error.c_str(),
-                        MAX_ERROR_SIZE - 1);
+                    execution_error = error;
                 }
             }
         }
@@ -588,15 +606,18 @@ void ProcessPool::worker_process(int read_fd, int write_fd)
             result.success = 0;
             result.exit_code = 1;
             result.has_numeric_result = 0;
-
-            std::strncpy(
-                result.error,
-                e.what(),
-                MAX_ERROR_SIZE - 1);
+            execution_error = e.what();
         }
 
-        // Send the result back to the coordinator.
-        if (!write_full(write_fd, &result, sizeof(result)))
+        result.output_size = output.size();
+        result.standard_error_size = standard_error.size();
+        result.error_size = execution_error.size();
+
+        // Send the result header and captured streams to the coordinator.
+        if (!write_full(write_fd, &result, sizeof(result)) ||
+            !write_full(write_fd, output.data(), output.size()) ||
+            !write_full(write_fd, standard_error.data(), standard_error.size()) ||
+            !write_full(write_fd, execution_error.data(), execution_error.size()))
             break;
     }
 }
@@ -1013,6 +1034,27 @@ void ProcessPool::collect_results()
             &result,
             sizeof(result));
 
+        std::string output;
+        std::string standard_error;
+        std::string execution_error;
+        if (received)
+        {
+            output.resize(result.output_size);
+            standard_error.resize(result.standard_error_size);
+            execution_error.resize(result.error_size);
+
+            received =
+                read_full(worker.read_fd, output.data(), output.size()) &&
+                read_full(
+                    worker.read_fd,
+                    standard_error.data(),
+                    standard_error.size()) &&
+                read_full(
+                    worker.read_fd,
+                    execution_error.data(),
+                    execution_error.size());
+        }
+
         auto job = worker.current_job;
 
         bool valid_result =
@@ -1023,9 +1065,7 @@ void ProcessPool::collect_results()
                 job->get_spec().id &&
             (result.success == 0 || result.success == 1) &&
             (result.has_numeric_result == 0 ||
-             result.has_numeric_result == 1) &&
-            has_null_terminator(result.output, MAX_OUTPUT_SIZE) &&
-            has_null_terminator(result.error, MAX_ERROR_SIZE);
+             result.has_numeric_result == 1);
 
         if (job)
         {
@@ -1034,12 +1074,34 @@ void ProcessPool::collect_results()
                 JobExecutionResult r;
 
                 r.exit_code = result.exit_code;
-                r.output = bounded_string(
-                    result.output, MAX_OUTPUT_SIZE);
+                r.output = std::move(output);
+                r.standard_error = std::move(standard_error);
 
                 if (result.has_numeric_result == 1)
                 {
                     r.numeric_result = result.numeric_result;
+                }
+
+                std::string output_path;
+                if (job->get_spec().type == JobType::CODE_COMPILATION)
+                {
+                    output_path =
+                        get<CompilationPayload>(job->get_spec().payload).output_path;
+                }
+                else if (job->get_spec().type == JobType::ML_TRAINING)
+                {
+                    output_path =
+                        get<MLTrainingPayload>(job->get_spec().payload).model_output_path;
+                }
+                else if (job->get_spec().type == JobType::DATA_PROCESSING)
+                {
+                    output_path =
+                        get<DataProcessingPayload>(job->get_spec().payload).output_path;
+                }
+
+                if (!output_path.empty() && access(output_path.c_str(), F_OK) == 0)
+                {
+                    r.output_files.push_back(output_path);
                 }
 
                 job->mark_succeeded(r);
@@ -1082,13 +1144,10 @@ void ProcessPool::collect_results()
                 {
                     r.exit_code = result.exit_code;
 
-                    r.output = bounded_string(
-                        result.output,
-                        MAX_OUTPUT_SIZE);
+                    r.output = std::move(output);
+                    r.standard_error = std::move(standard_error);
 
-                    r.error = bounded_string(
-                        result.error,
-                        MAX_ERROR_SIZE);
+                    r.error = std::move(execution_error);
 
                     if (result.has_numeric_result == 1)
                     {

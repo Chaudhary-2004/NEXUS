@@ -395,6 +395,13 @@ void DistributedServer::submit(shared_ptr<Job> job)
     dispatch_job(worker_id, job);
 }
 
+// Cancellation is not implemented yet.
+bool DistributedServer::cancel_job(const string& job_id)
+{
+    (void)job_id;
+    return false;
+}
+
 // Wait until all remote jobs finish.
 void DistributedServer::wait_idle()
 {

@@ -24,7 +24,7 @@ struct MessageHeader
     uint32_t payload_size;
 };
 
-constexpr uint16_t PROTOCOL_VERSION = 1;
+constexpr uint16_t PROTOCOL_VERSION = 2;
 constexpr uint32_t MAX_PAYLOAD_SIZE = 1024 * 1024;
 
 struct NetworkMessage

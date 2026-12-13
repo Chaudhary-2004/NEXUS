@@ -163,7 +163,7 @@ int main()
     assert(d.get_status() == JobStatus::SUCCEEDED);
     assert(d.get_result().has_value());
     assert(d.get_result()->numeric_result.value() == 5050);
-    assert(d.get_worker_id().empty());
+    assert(d.get_worker_id() == "worker-01");
 
     cout << "  Final Status: "
          << status_to_string(d.get_status()) << "\n";
@@ -850,6 +850,7 @@ int main()
     result.result.exit_code = 0;
     result.result.numeric_result = 5050;
     result.result.output = "";
+    result.result.standard_error = "";
     result.result.error = "";
 
     auto result_data = serialize_job_result(result);
@@ -865,6 +866,9 @@ int main()
 
     assert(result_copy.result.output ==
            result.result.output);
+
+    assert(result_copy.result.standard_error ==
+           result.result.standard_error);
 
     assert(result_copy.result.error ==
            result.result.error);
@@ -1156,7 +1160,7 @@ int main()
 
         assert(r.exit_code == 7);
         assert(r.output.find("NEXUS_ERROR_OUTPUT") != string::npos);
-        assert(r.output.find("NEXUS_STDERR") != string::npos);
+        assert(r.standard_error.find("NEXUS_STDERR") != string::npos);
         assert(r.error.find("exit code 7") != string::npos);
 
         cout << "  Native executable failure: PASS\n";
@@ -1430,6 +1434,9 @@ int main()
         const auto &r = compile_job->get_result().value();
 
         assert(r.exit_code == 0);
+        assert(r.output_files.size() == 1);
+        assert(r.output_files.front() == "tests/sample_program");
+        assert(!compile_job->get_worker_id().empty());
 
         cout << "  Job status: "
              << status_to_string(compile_job->get_status()) << "\n";
@@ -1672,6 +1679,9 @@ int main()
         const auto &r = compile_job->get_result().value();
 
         assert(r.exit_code == 0);
+        assert(!r.output_files.empty());
+        assert(r.output_files.front() == "tests/worker_sample_program");
+        assert(!compile_job->get_worker_id().empty());
 
         cout << "  Job status: "
              << status_to_string(compile_job->get_status()) << "\n";
@@ -1763,6 +1773,7 @@ int main()
         const auto &r = execute_job->get_result().value();
 
         assert(r.exit_code == 0);
+        assert(!execute_job->get_worker_id().empty());
 
         assert(
             r.output.find("Hello from NEXUS compiled program!") != string::npos);
@@ -1777,6 +1788,70 @@ int main()
         worker_pool.shutdown();
     }
 
+    cout << "  Test Outcome: PASS\n\n";
+
+    cout << "\nTest 38: Separate stdout and stderr capture\n";
+
+    JobQueue q26;
+
+    {
+        WorkerPool worker_pool(q26, 1);
+
+        JobSpec capture_spec = {
+            "worker-output-capture-job",
+            JobType::AUTOMATED_TESTING,
+            JobPriority::NORMAL,
+            TestingPayload{
+                "printf 'captured stdout'; printf 'captured stderr' >&2",
+                "."},
+            1};
+
+        auto capture_job = make_shared<Job>(capture_spec);
+        worker_pool.submit(capture_job);
+        worker_pool.wait_idle();
+
+        assert(capture_job->get_status() == JobStatus::SUCCEEDED);
+        assert(capture_job->get_result().has_value());
+        assert(capture_job->get_result()->exit_code == 0);
+        assert(capture_job->get_result()->output == "captured stdout");
+        assert(capture_job->get_result()->standard_error == "captured stderr");
+        assert(!capture_job->get_result()->numeric_result.has_value());
+        assert(!capture_job->get_worker_id().empty());
+
+        worker_pool.shutdown();
+    }
+
+    cout << "  Separate stdout/stderr capture: PASS\n";
+    cout << "  Test Outcome: PASS\n\n";
+
+    cout << "\nTest 39: ProcessPool captures output beyond the legacy fixed buffer\n";
+
+    JobQueue q27;
+
+    {
+        ProcessPool process_pool(q27, 1);
+        JobSpec capture_spec = {
+            "process-output-capture-job",
+            JobType::NATIVE_EXECUTABLE,
+            JobPriority::NORMAL,
+            NativeExecutablePayload{
+                "/bin/sh",
+                {"-c", "printf '%05000d' 0; printf '%05000d' 0 >&2"}},
+            1};
+
+        auto capture_job = make_shared<Job>(capture_spec);
+        process_pool.submit(capture_job);
+        process_pool.wait_idle();
+
+        assert(capture_job->get_status() == JobStatus::SUCCEEDED);
+        assert(capture_job->get_result().has_value());
+        assert(capture_job->get_result()->output.size() == 5000);
+        assert(capture_job->get_result()->standard_error.size() == 5000);
+
+        process_pool.shutdown();
+    }
+
+    cout << "  Large ProcessPool output capture: PASS\n";
     cout << "  Test Outcome: PASS\n\n";
 
     cout << "\n===== ALL NEXUS TESTS PASSED =====\n";

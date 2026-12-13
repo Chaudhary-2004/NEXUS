@@ -29,6 +29,7 @@ void Job::mark_running(const string &worker)
         throw std::logic_error("Maximum attempts exceeded");
     }
     error.clear();
+    result.reset();
     status = JobStatus::RUNNING;
     worker_id = worker;
     attempt_count++;
@@ -53,7 +54,6 @@ void Job::mark_succeeded(const JobExecutionResult &r)
 
     result = r;
     error.clear();
-    worker_id.clear();
     status = JobStatus::SUCCEEDED;
     finished_at = chrono::system_clock::now();
 }
@@ -66,7 +66,6 @@ void Job::mark_failed(const string &message)
     }
 
     error = message;
-    worker_id.clear();
 
     if (attempt_count < spec.max_attempts)
     {

@@ -13,8 +13,6 @@
 #include <sys/types.h>
 
 constexpr size_t MAX_JOB_ID = 128;
-constexpr size_t MAX_ERROR_SIZE = 256;
-constexpr size_t MAX_OUTPUT_SIZE = 1024;
 
 constexpr size_t MAX_EXECUTABLE_PATH = 512;
 constexpr size_t MAX_EXECUTABLE_ARGS = 16;
@@ -58,8 +56,9 @@ struct ProcessResultMessage
 
     long long numeric_result;
 
-    char output[MAX_OUTPUT_SIZE];
-    char error[MAX_ERROR_SIZE];
+    size_t output_size;
+    size_t standard_error_size;
+    size_t error_size;
 };
 
 

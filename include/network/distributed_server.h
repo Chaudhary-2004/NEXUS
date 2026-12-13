@@ -61,7 +61,7 @@ public:
     void wait_idle() override;
 
     void shutdown() override;
-
+    bool cancel_job(const std::string& job_id) override;
     // Direct dispatch to a specific remote worker
     void dispatch_job(
         const std::string& worker_id,

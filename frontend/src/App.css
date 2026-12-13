@@ -339,7 +339,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .status-succeeded { color: var(--lime); border-color: var(--lime-border); background: var(--lime-soft); }
 .status-failed { color: var(--danger); border-color: var(--danger-border); background: var(--danger-bg); }
 .status-cancelled { color: var(--text-faint); }
-.result-cell { color: var(--text-primary); font-family: var(--mono); font-size: 9px; font-variant-numeric: tabular-nums; }
+.result-cell { max-width: 240px; overflow: hidden; color: var(--text-primary); font-family: var(--mono); font-size: 9px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 .muted { color: var(--text-faint); }
 .attempt-cell { font-variant-numeric: tabular-nums; }
 .row-chevron { width: 20px; color: var(--text-faint); text-align: right; }
@@ -436,7 +436,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .result-box span { color: var(--text-muted); font-size: 8px; }
 .result-box strong { color: var(--lime); font-family: var(--mono); font-size: 15px; font-weight: 550; overflow-wrap: anywhere; }
 .output-box { max-height: 180px; overflow: auto; margin: 0; padding: 11px; border: 1px solid var(--border); border-radius: 6px; color: var(--text-muted); background: var(--surface); font: 9px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.error-box { padding: 10px; border: 1px solid var(--danger-border); border-radius: 5px; color: var(--danger); background: var(--danger-bg); font-size: 9px; }
+.error-box { max-height: 180px; overflow: auto; margin: 0 0 7px; padding: 10px; border: 1px solid var(--danger-border); border-radius: 5px; color: var(--danger); background: var(--danger-bg); font: 9px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .output-files { margin: 0; padding: 9px 11px 9px 25px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-muted); background: var(--surface); font: 9px/1.8 var(--mono); }
 .drawer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 25px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 8px; }
 .drawer-loading { display: flex; align-items: center; gap: 10px; padding: 27px 0; color: var(--text-muted); font-size: 10px; }

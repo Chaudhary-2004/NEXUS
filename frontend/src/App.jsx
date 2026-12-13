@@ -4,6 +4,32 @@ import './App.css'
 const API_DEFAULT = import.meta.env.VITE_API_BASE_URL || '/api'
 const JOB_STATUSES = ['SUBMITTED', 'QUEUED', 'RUNNING', 'RETRYING', 'SUCCEEDED', 'FAILED', 'CANCELLED']
 
+const OPERATIONS = [
+  { value: 'SUM_RANGE', label: 'Sum an inclusive integer range' },
+  { value: 'PYTHON_SCRIPT', label: 'Run a Python script' },
+  { value: 'ML_TRAINING', label: 'Train a machine-learning model' },
+  { value: 'ML_INFERENCE', label: 'Run model inference' },
+  { value: 'DATA_PROCESSING', label: 'Process a dataset' },
+  { value: 'NATIVE_EXECUTABLE', label: 'Run a native executable' },
+  { value: 'CODE_COMPILATION', label: 'Compile source code' },
+  { value: 'AUTOMATED_TESTING', label: 'Run an automated test command' },
+]
+
+const OPERATION_DESCRIPTIONS = {
+  SUM_RANGE: 'Computes the sum of every integer between start and end, inclusive.',
+  PYTHON_SCRIPT: 'Runs a Python script with optional command-line arguments.',
+  ML_TRAINING: 'Runs a training script with a dataset and model output path.',
+  ML_INFERENCE: 'Runs an inference script using a model and input file.',
+  DATA_PROCESSING: 'Runs a processing script with input and output paths.',
+  NATIVE_EXECUTABLE: 'Runs a compiled executable with optional arguments.',
+  CODE_COMPILATION: 'Compiles a source file into an executable.',
+  AUTOMATED_TESTING: 'Runs a test command from the selected working directory.',
+}
+
+function splitList(value) {
+  return value.split(',').map((item) => item.trim()).filter(Boolean)
+}
+
 const icons = {
   activity: <><path d="M3 12h4l3-8 4 16 3-8h4" /></>,
   arrow: <><path d="M7 17 17 7M7 7h10v10" /></>,
@@ -63,12 +89,37 @@ function StatusBadge({ status }) {
   return <span className={`status-badge status-${normalized}`}><span className="status-dot" />{status || 'UNKNOWN'}</span>
 }
 
+function getResultPreview(job) {
+  if (job.result !== null && job.result !== undefined) {
+    const numericResult = Number(job.result)
+    if (Number.isFinite(numericResult)) return numericResult.toLocaleString()
+  }
+
+  const preview = [job.output, job.stderr, job.execution_error, job.error]
+    .find((value) => typeof value === 'string' && value.trim())
+    ?.trim()
+
+  if (!preview) {
+    const outputFile = Array.isArray(job.output_files)
+      ? job.output_files.find((file) => typeof file === 'string' && file.trim())
+      : undefined
+    if (outputFile) return `Generated: ${outputFile}`
+
+    return ['SUBMITTED', 'QUEUED', 'RUNNING', 'RETRYING'].includes(job.status)
+      ? 'No output yet'
+      : 'No output'
+  }
+
+  const singleLine = preview.replace(/\s+/g, ' ')
+  return singleLine.length > 72 ? `${singleLine.slice(0, 69)}…` : singleLine
+}
+
 function EmptyState({ onCreate }) {
   return (
     <div className="empty-state">
       <div className="empty-icon"><Icon name="cpu" size={24} /></div>
       <h3>No jobs yet</h3>
-      <p>Submit a range sum to see execution progress and results here.</p>
+      <p>Submit a compute job to see execution progress and results here.</p>
       <button className="button button-primary button-small" onClick={onCreate}><Icon name="plus" size={16} /> Create your first job</button>
     </div>
   )
@@ -86,9 +137,9 @@ function JobTable({ jobs, onSelect, onCreate, compact = false }) {
           {jobs.map((job) => (
             <tr key={job.job_id} onClick={() => onSelect(job)} tabIndex={0} onKeyDown={(event) => event.key === 'Enter' && onSelect(job)}>
               <td><span className="job-id">{job.job_id}</span></td>
-              <td><span className="operation-label"><span className="operation-icon"><Icon name="terminal" size={15} /></span>SUM_RANGE</span></td>
+              <td><span className="operation-label"><span className="operation-icon"><Icon name="terminal" size={15} /></span>{job.operation || 'UNKNOWN'}</span></td>
               <td><StatusBadge status={job.status} /></td>
-              <td className="result-cell">{job.result !== null && job.result !== undefined ? Number(job.result).toLocaleString() : <span className="muted">—</span>}</td>
+              <td className="result-cell" title={getResultPreview(job)}>{getResultPreview(job)}</td>
               <td className="attempt-cell">{job.attempt_count ?? 0}</td>
               <td className="row-chevron"><Icon name="chevron" size={16} /></td>
             </tr>
@@ -126,8 +177,24 @@ function App() {
   const [selectedJob, setSelectedJob] = useState(null)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
-  const [start, setStart] = useState('1')
-  const [end, setEnd] = useState('100')
+  const [operation, setOperation] = useState('SUM_RANGE')
+  const [jobForm, setJobForm] = useState({
+    start: '1',
+    end: '100',
+    script_path: '',
+    arguments: '',
+    dataset_path: '',
+    model_output_path: '',
+    parameters: '',
+    model_path: '',
+    input_path: '',
+    output_path: '',
+    executable_path: '',
+    source_path: '',
+    compiler: '/usr/bin/g++',
+    test_command: '',
+    working_directory: '',
+  })
   const [submitting, setSubmitting] = useState(false)
   const [actionError, setActionError] = useState('')
   const [toast, setToast] = useState('')
@@ -181,30 +248,108 @@ function App() {
 
   const visibleJobs = useMemo(() => jobs.filter((job) => {
     const matchesStatus = statusFilter === 'ALL' || job.status === statusFilter
-    const matchesSearch = `${job.job_id} ${job.status} SUM_RANGE`.toLowerCase().includes(search.toLowerCase())
+    const matchesSearch = `${job.job_id} ${job.status} ${job.operation || 'UNKNOWN'}`.toLowerCase().includes(search.toLowerCase())
     return matchesStatus && matchesSearch
   }), [jobs, search, statusFilter])
 
   const recentJobs = [...jobs].reverse().slice(0, 5)
 
+  function updateJobForm(key, value) {
+    setJobForm((current) => ({ ...current, [key]: value }))
+  }
+
+  function requiredValue(key, label) {
+    const value = jobForm[key].trim()
+    if (!value) throw new Error(`${label} is required.`)
+    return value
+  }
+
   async function submitJob(event) {
     event.preventDefault()
     setActionError('')
-    const startValue = Number(start)
-    const endValue = Number(end)
-    if (!Number.isSafeInteger(startValue) || !Number.isSafeInteger(endValue)) {
-      setActionError('Enter whole numbers within the safe integer range.')
+
+    let payload
+    try {
+      switch (operation) {
+        case 'SUM_RANGE': {
+          const startValue = Number(jobForm.start)
+          const endValue = Number(jobForm.end)
+          if (!Number.isSafeInteger(startValue) || !Number.isSafeInteger(endValue)) {
+            throw new Error('Enter whole numbers within the safe integer range.')
+          }
+          if (startValue > endValue) {
+            throw new Error('The start value must be less than or equal to the end value.')
+          }
+          payload = { operation, start: startValue, end: endValue }
+          break
+        }
+        case 'PYTHON_SCRIPT':
+          payload = {
+            operation,
+            script_path: requiredValue('script_path', 'Script path'),
+            arguments: splitList(jobForm.arguments),
+          }
+          break
+        case 'ML_TRAINING':
+          payload = {
+            operation,
+            script_path: requiredValue('script_path', 'Script path'),
+            dataset_path: requiredValue('dataset_path', 'Dataset path'),
+            model_output_path: requiredValue('model_output_path', 'Model output path'),
+            parameters: splitList(jobForm.parameters),
+          }
+          break
+        case 'ML_INFERENCE':
+          payload = {
+            operation,
+            script_path: requiredValue('script_path', 'Script path'),
+            model_path: requiredValue('model_path', 'Model path'),
+            input_path: requiredValue('input_path', 'Input path'),
+          }
+          break
+        case 'DATA_PROCESSING':
+          payload = {
+            operation,
+            script_path: requiredValue('script_path', 'Script path'),
+            input_path: requiredValue('input_path', 'Input path'),
+            output_path: requiredValue('output_path', 'Output path'),
+          }
+          break
+        case 'NATIVE_EXECUTABLE':
+          payload = {
+            operation,
+            executable_path: requiredValue('executable_path', 'Executable path'),
+            arguments: splitList(jobForm.arguments),
+          }
+          break
+        case 'CODE_COMPILATION':
+          payload = {
+            operation,
+            source_path: requiredValue('source_path', 'Source path'),
+            output_path: requiredValue('output_path', 'Output path'),
+            compiler: requiredValue('compiler', 'Compiler'),
+          }
+          break
+        case 'AUTOMATED_TESTING':
+          payload = {
+            operation,
+            test_command: requiredValue('test_command', 'Test command'),
+            working_directory: requiredValue('working_directory', 'Working directory'),
+          }
+          break
+        default:
+          throw new Error('Select a supported operation.')
+      }
+    } catch (validationError) {
+      setActionError(validationError.message)
       return
     }
-    if (startValue > endValue) {
-      setActionError('The start value must be less than or equal to the end value.')
-      return
-    }
+
     setSubmitting(true)
     try {
       const result = await apiRequest(apiBaseUrl, '/jobs', {
         method: 'POST',
-        body: JSON.stringify({ operation: 'SUM_RANGE', start: startValue, end: endValue }),
+        body: JSON.stringify(payload),
       })
       setCreateOpen(false)
       setToast(`Job ${result.job_id} submitted`)
@@ -331,7 +476,7 @@ function App() {
                     <div className="environment-description">{connection === 'online' ? 'Local worker pool connected' : 'Waiting for the local API service'}</div>
                     <div className="environment-meta"><span><span className={`connection-dot ${connection}`} />{connection === 'online' ? 'HEALTHY' : connection.toUpperCase()}</span><span>HTTP API</span></div>
                   </div>
-                  <div className="environment-note"><span className="note-icon"><Icon name="terminal" size={16} /></span><span><strong>Available operation</strong><small>SUM_RANGE · Inclusive integer range sum</small></span><Icon name="check" className="note-check" size={16} /></div>
+                  <div className="environment-note"><span className="note-icon"><Icon name="terminal" size={16} /></span><span><strong>Available operation</strong><small>8 job operation types available</small></span><Icon name="check" className="note-check" size={16} /></div>
                 </article>
               </section>
 
@@ -360,7 +505,7 @@ function App() {
                 <JobTable jobs={visibleJobs} onSelect={openJob} onCreate={() => setCreateOpen(true)} />
                 {visibleJobs.length > 0 && <div className="table-footer"><span>Showing <strong>{visibleJobs.length}</strong> of <strong>{jobs.length}</strong> jobs</span><span><span className="live-dot" /> Auto-refreshing</span></div>}
               </section>
-              <div className="jobs-note"><Icon name="terminal" size={16} /><span>New submissions currently support <strong>SUM_RANGE</strong> operations.</span><button className="text-button" onClick={() => setCreateOpen(true)}>Submit a job <Icon name="chevron" size={14} /></button></div>
+              <div className="jobs-note"><Icon name="terminal" size={16} /><span>New submissions support <strong>8 operation types</strong>.</span><button className="text-button" onClick={() => setCreateOpen(true)}>Submit a job <Icon name="chevron" size={14} /></button></div>
             </>
           )}
           <footer className="page-footer"><span>NEXUS <b>·</b> DISTRIBUTED COMPUTE ENGINE</span><span className="creator-credit">Created by <strong>Shashwat Chaudhary</strong></span><span>API {connection === 'online' ? 'CONNECTED' : connection.toUpperCase()} <span className={`connection-dot ${connection}`} /></span></footer>
@@ -370,9 +515,44 @@ function App() {
       {createOpen && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setCreateOpen(false)}><section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-title">
         <div className="modal-header"><div><div className="eyebrow"><span className="eyebrow-line" /> NEW EXECUTION</div><h2 id="create-title">Create a job</h2><p>Submit work to your NEXUS compute engine.</p></div><button className="icon-button" onClick={() => setCreateOpen(false)} aria-label="Close dialog"><Icon name="close" /></button></div>
         <form onSubmit={submitJob}>
-          <div className="form-field"><label htmlFor="operation">Operation</label><div className="operation-select"><span className="operation-icon"><Icon name="terminal" size={16} /></span><select id="operation" value="SUM_RANGE" disabled><option value="SUM_RANGE">SUM_RANGE <span>— Sum an inclusive range</span></option></select><span className="supported-label">SUPPORTED</span></div><small>Computes the sum of every integer between start and end, inclusive.</small></div>
-          <div className="range-fields"><div className="form-field"><label htmlFor="range-start">Start value</label><input id="range-start" type="number" step="1" value={start} onChange={(event) => setStart(event.target.value)} required /></div><div className="range-separator">→</div><div className="form-field"><label htmlFor="range-end">End value</label><input id="range-end" type="number" step="1" value={end} onChange={(event) => setEnd(event.target.value)} required /></div></div>
-          <div className="range-preview"><Icon name="activity" size={16} /><span>Inclusive range contains <strong>{rangeSize(start, end)}</strong> values</span></div>
+          <div className="form-field"><label htmlFor="operation">Operation</label><div className="operation-select"><span className="operation-icon"><Icon name="terminal" size={16} /></span><select id="operation" value={operation} onChange={(event) => { setOperation(event.target.value); setActionError('') }}>{OPERATIONS.map((item) => <option key={item.value} value={item.value}>{item.value} — {item.label}</option>)}</select><span className="supported-label">SUPPORTED</span></div><small>{OPERATION_DESCRIPTIONS[operation]}</small></div>
+          {operation === 'SUM_RANGE' && <>
+            <div className="range-fields"><div className="form-field"><label htmlFor="range-start">Start value</label><input id="range-start" type="number" step="1" value={jobForm.start} onChange={(event) => updateJobForm('start', event.target.value)} required /></div><div className="range-separator">→</div><div className="form-field"><label htmlFor="range-end">End value</label><input id="range-end" type="number" step="1" value={jobForm.end} onChange={(event) => updateJobForm('end', event.target.value)} required /></div></div>
+            <div className="range-preview"><Icon name="activity" size={16} /><span>Inclusive range contains <strong>{rangeSize(jobForm.start, jobForm.end)}</strong> values</span></div>
+          </>}
+          {operation === 'PYTHON_SCRIPT' && <>
+            <div className="form-field"><label htmlFor="script-path">Python script path</label><input id="script-path" value={jobForm.script_path} onChange={(event) => updateJobForm('script_path', event.target.value)} placeholder="/absolute/path/to/script.py" required /></div>
+            <div className="form-field"><label htmlFor="script-args">Arguments (comma-separated, optional)</label><input id="script-args" value={jobForm.arguments} onChange={(event) => updateJobForm('arguments', event.target.value)} placeholder="arg1, arg2, arg3" /></div>
+          </>}
+          {operation === 'ML_TRAINING' && <>
+            <div className="form-field"><label htmlFor="train-script">Training script path</label><input id="train-script" value={jobForm.script_path} onChange={(event) => updateJobForm('script_path', event.target.value)} placeholder="/absolute/path/train.py" required /></div>
+            <div className="form-field"><label htmlFor="dataset-path">Dataset path</label><input id="dataset-path" value={jobForm.dataset_path} onChange={(event) => updateJobForm('dataset_path', event.target.value)} placeholder="/absolute/path/dataset.csv" required /></div>
+            <div className="form-field"><label htmlFor="model-output-path">Model output path</label><input id="model-output-path" value={jobForm.model_output_path} onChange={(event) => updateJobForm('model_output_path', event.target.value)} placeholder="/absolute/path/model.pkl" required /></div>
+            <div className="form-field"><label htmlFor="train-parameters">Parameters (comma-separated, optional)</label><input id="train-parameters" value={jobForm.parameters} onChange={(event) => updateJobForm('parameters', event.target.value)} placeholder="epochs=10, batch_size=32" /></div>
+          </>}
+          {operation === 'ML_INFERENCE' && <>
+            <div className="form-field"><label htmlFor="infer-script">Inference script path</label><input id="infer-script" value={jobForm.script_path} onChange={(event) => updateJobForm('script_path', event.target.value)} placeholder="/absolute/path/infer.py" required /></div>
+            <div className="form-field"><label htmlFor="infer-model">Model path</label><input id="infer-model" value={jobForm.model_path} onChange={(event) => updateJobForm('model_path', event.target.value)} placeholder="/absolute/path/model.pkl" required /></div>
+            <div className="form-field"><label htmlFor="infer-input">Input path</label><input id="infer-input" value={jobForm.input_path} onChange={(event) => updateJobForm('input_path', event.target.value)} placeholder="/absolute/path/input.csv" required /></div>
+          </>}
+          {operation === 'DATA_PROCESSING' && <>
+            <div className="form-field"><label htmlFor="process-script">Processing script path</label><input id="process-script" value={jobForm.script_path} onChange={(event) => updateJobForm('script_path', event.target.value)} placeholder="/absolute/path/process.py" required /></div>
+            <div className="form-field"><label htmlFor="process-input">Input path</label><input id="process-input" value={jobForm.input_path} onChange={(event) => updateJobForm('input_path', event.target.value)} placeholder="/absolute/path/input.csv" required /></div>
+            <div className="form-field"><label htmlFor="process-output">Output path</label><input id="process-output" value={jobForm.output_path} onChange={(event) => updateJobForm('output_path', event.target.value)} placeholder="/absolute/path/output.csv" required /></div>
+          </>}
+          {operation === 'NATIVE_EXECUTABLE' && <>
+            <div className="form-field"><label htmlFor="executable-path">Executable path</label><input id="executable-path" value={jobForm.executable_path} onChange={(event) => updateJobForm('executable_path', event.target.value)} placeholder="/absolute/path/to/program" required /></div>
+            <div className="form-field"><label htmlFor="native-args">Arguments (comma-separated, optional)</label><input id="native-args" value={jobForm.arguments} onChange={(event) => updateJobForm('arguments', event.target.value)} placeholder="arg1, arg2, arg3" /></div>
+          </>}
+          {operation === 'CODE_COMPILATION' && <>
+            <div className="form-field"><label htmlFor="source-path">Source file path</label><input id="source-path" value={jobForm.source_path} onChange={(event) => updateJobForm('source_path', event.target.value)} placeholder="/absolute/path/main.cpp" required /></div>
+            <div className="form-field"><label htmlFor="compile-output">Output executable path</label><input id="compile-output" value={jobForm.output_path} onChange={(event) => updateJobForm('output_path', event.target.value)} placeholder="/absolute/path/program" required /></div>
+            <div className="form-field"><label htmlFor="compiler">Compiler</label><input id="compiler" value={jobForm.compiler} onChange={(event) => updateJobForm('compiler', event.target.value)} placeholder="/usr/bin/g++" required /></div>
+          </>}
+          {operation === 'AUTOMATED_TESTING' && <>
+            <div className="form-field"><label htmlFor="test-command">Test command</label><input id="test-command" value={jobForm.test_command} onChange={(event) => updateJobForm('test_command', event.target.value)} placeholder="./run_tests.sh" required /></div>
+            <div className="form-field"><label htmlFor="working-directory">Working directory</label><input id="working-directory" value={jobForm.working_directory} onChange={(event) => updateJobForm('working_directory', event.target.value)} placeholder="/absolute/path/to/project" required /></div>
+          </>}
           {actionError && <div className="form-error"><Icon name="warning" size={16} />{actionError}</div>}
           <div className="modal-actions"><button type="button" className="button button-quiet" onClick={() => setCreateOpen(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={submitting}><Icon name="plus" size={16} />{submitting ? 'Submitting…' : 'Submit job'}</button></div>
         </form>
@@ -383,11 +563,12 @@ function App() {
         {selectedJob.loading ? <div className="drawer-loading"><span className="loader" /> Loading job details…</div> : <>
           <div className="detail-status"><span>Execution status</span><StatusBadge status={selectedJob.status} /></div>
           {selectedJob.detailError && <div className="form-error"><Icon name="warning" size={16} />{selectedJob.detailError}</div>}
-          <div className="detail-grid"><div><span>Operation</span><strong>SUM_RANGE</strong></div><div><span>Attempts</span><strong>{selectedJob.attempt_count ?? 0}</strong></div><div><span>Worker</span><strong>{selectedJob.worker_id || '—'}</strong></div><div><span>Exit code</span><strong>{selectedJob.exit_code ?? '—'}</strong></div></div>
-          <div className="detail-section"><h3>Result</h3><div className="result-box"><span>Numeric output</span><strong>{selectedJob.result !== null && selectedJob.result !== undefined ? Number(selectedJob.result).toLocaleString() : 'Pending'}</strong></div></div>
-          {selectedJob.output && <div className="detail-section"><h3>Standard output</h3><pre className="output-box">{selectedJob.output}</pre></div>}
-          {(selectedJob.error || selectedJob.execution_error) && <div className="detail-section"><h3>Error details</h3><div className="error-box">{selectedJob.execution_error || selectedJob.error}</div></div>}
-          {!!selectedJob.output_files?.length && <div className="detail-section"><h3>Output files</h3><ul className="output-files">{selectedJob.output_files.map((file) => <li key={file}>{file}</li>)}</ul></div>}
+          <div className="detail-grid"><div><span>Operation</span><strong>{selectedJob.operation || 'UNKNOWN'}</strong></div><div><span>Attempts</span><strong>{selectedJob.attempt_count ?? 0}</strong></div><div><span>Worker</span><strong>{selectedJob.worker_id || '—'}</strong></div><div><span>Exit code</span><strong>{selectedJob.exit_code ?? '—'}</strong></div></div>
+          {selectedJob.result !== null && selectedJob.result !== undefined && <div className="detail-section"><h3>Numeric result</h3><div className="result-box"><strong>{Number(selectedJob.result).toLocaleString()}</strong></div></div>}
+          <div className="detail-section"><h3>{selectedJob.operation === 'CODE_COMPILATION' ? 'Compilation output' : 'Standard output'}</h3><pre className="output-box">{typeof selectedJob.output === 'string' && selectedJob.output.length ? selectedJob.output : 'No output captured.'}</pre></div>
+          <div className="detail-section"><h3>Standard error</h3><pre className="output-box">{typeof selectedJob.stderr === 'string' && selectedJob.stderr.length ? selectedJob.stderr : 'No error output captured.'}</pre></div>
+          {[...new Set([selectedJob.execution_error, selectedJob.error].filter((value) => typeof value === 'string' && value.trim()))].length > 0 && <div className="detail-section"><h3>Execution errors</h3>{[...new Set([selectedJob.execution_error, selectedJob.error].filter((value) => typeof value === 'string' && value.trim()))].map((message) => <pre className="error-box" key={message}>{message}</pre>)}</div>}
+          {Array.isArray(selectedJob.output_files) && selectedJob.output_files.length > 0 && <div className="detail-section"><h3>Generated output files</h3><ul className="output-files">{selectedJob.output_files.map((file, index) => <li key={`${file}-${index}`}>{file}</li>)}</ul></div>}
           <div className="drawer-bottom"><span>Details are fetched live from the API.</span>{canCancel && <button className="button button-danger" onClick={() => cancelJob(selectedJob)}><Icon name="close" size={16} /> Cancel job</button>}</div>
         </>}
       </aside></div>}

@@ -11,6 +11,7 @@ struct JobExecutionResult
     int exit_code = 0;
 
     std::string output;
+    std::string standard_error;
     std::string error;
 
     std::optional<long long> numeric_result;

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <limits>
 #include <cerrno>
+#include <poll.h>
 
 #include <unistd.h>
 #include <sys/types.h>
@@ -18,8 +19,6 @@ using namespace std;
 
 namespace
 {
-    constexpr size_t MAX_OUTPUT_SIZE = 1024;
-
     // Executes an external program and captures stdout/stderr.
     JobExecutionResult run_command(
         const string &executable,
@@ -45,9 +44,17 @@ namespace
         argv.push_back(nullptr);
 
         int output_pipe[2];
+        int error_pipe[2];
 
         if (pipe(output_pipe) == -1)
             throw runtime_error("Failed to create output pipe");
+
+        if (pipe(error_pipe) == -1)
+        {
+            close(output_pipe[0]);
+            close(output_pipe[1]);
+            throw runtime_error("Failed to create error pipe");
+        }
 
         pid_t pid = fork();
 
@@ -55,6 +62,8 @@ namespace
         {
             close(output_pipe[0]);
             close(output_pipe[1]);
+            close(error_pipe[0]);
+            close(error_pipe[1]);
             throw runtime_error("fork() failed");
         }
 
@@ -62,77 +71,96 @@ namespace
         if (pid == 0)
         {
             close(output_pipe[0]);
-
-            if (!working_directory.empty())
-            {
-                if (chdir(working_directory.c_str()) == -1)
-                    _exit(126);
-            }
+            close(error_pipe[0]);
 
             if (dup2(output_pipe[1], STDOUT_FILENO) == -1 ||
-                dup2(output_pipe[1], STDERR_FILENO) == -1)
+                dup2(error_pipe[1], STDERR_FILENO) == -1)
             {
                 _exit(126);
             }
 
             close(output_pipe[1]);
+            close(error_pipe[1]);
+
+            if (!working_directory.empty() &&
+                chdir(working_directory.c_str()) == -1)
+            {
+                const char message[] = "chdir() failed\n";
+                write(STDERR_FILENO, message, sizeof(message) - 1);
+                _exit(126);
+            }
 
             execvp(executable.c_str(), argv.data());
 
+            const char message[] = "execvp() failed\n";
+            write(STDERR_FILENO, message, sizeof(message) - 1);
             _exit(127);
         }
 
         // Parent process
         close(output_pipe[1]);
+        close(error_pipe[1]);
 
-        size_t output_size = 0;
-        char buffer[256];
+        pollfd descriptors[] = {
+            {output_pipe[0], POLLIN, 0},
+            {error_pipe[0], POLLIN, 0}};
+        string *streams[] = {&r.output, &r.standard_error};
+        char buffer[4096];
 
-        while (true)
+        while (descriptors[0].fd != -1 || descriptors[1].fd != -1)
         {
-            ssize_t n = read(
-                output_pipe[0],
-                buffer,
-                sizeof(buffer));
-
-            if (n > 0)
+            int ready;
+            do
             {
-                size_t available =
-                    MAX_OUTPUT_SIZE - 1 - output_size;
-
-                size_t copy_size =
-                    min(available, static_cast<size_t>(n));
-
-                if (copy_size > 0)
-                {
-                    r.output.append(buffer, copy_size);
-                    output_size += copy_size;
-                }
+                ready = poll(descriptors, 2, -1);
             }
-            else if (n == 0)
-            {
-                break;
-            }
-            else if (errno == EINTR)
-            {
-                continue;
-            }
-            else
-            {
-                close(output_pipe[0]);
+            while (ready == -1 && errno == EINTR);
 
+            if (ready == -1)
+            {
+                close(descriptors[0].fd);
+                close(descriptors[1].fd);
                 int status = 0;
-
-                while (waitpid(pid, &status, 0) == -1 &&
-                       errno == EINTR)
+                while (waitpid(pid, &status, 0) == -1 && errno == EINTR)
                 {
                 }
+                throw runtime_error("Failed to poll command output");
+            }
 
-                throw runtime_error("Failed to read command output");
+            for (size_t i = 0; i < 2; ++i)
+            {
+                if (descriptors[i].fd == -1 ||
+                    !(descriptors[i].revents & (POLLIN | POLLHUP | POLLERR)))
+                    continue;
+
+                ssize_t n;
+                do
+                {
+                    n = read(descriptors[i].fd, buffer, sizeof(buffer));
+                }
+                while (n == -1 && errno == EINTR);
+
+                if (n > 0)
+                {
+                    streams[i]->append(buffer, static_cast<size_t>(n));
+                }
+                else if (n == 0)
+                {
+                    close(descriptors[i].fd);
+                    descriptors[i].fd = -1;
+                }
+                else
+                {
+                    close(descriptors[0].fd);
+                    close(descriptors[1].fd);
+                    int status = 0;
+                    while (waitpid(pid, &status, 0) == -1 && errno == EINTR)
+                    {
+                    }
+                    throw runtime_error("Failed to read command output");
+                }
             }
         }
-
-        close(output_pipe[0]);
 
         int status = 0;
         pid_t waited;
@@ -158,9 +186,6 @@ namespace
             r.error =
                 "Command failed with exit code " +
                 to_string(r.exit_code);
-
-            if (!r.output.empty())
-                r.error += "\nDetails:\n" + r.output;
         }
 
         return r;
@@ -185,6 +210,18 @@ namespace
         }
 
         return sum;
+    }
+
+    void record_output_file_if_present(
+        JobExecutionResult &result,
+        const string &path)
+    {
+        if (result.exit_code == 0 &&
+            !path.empty() &&
+            access(path.c_str(), F_OK) == 0)
+        {
+            result.output_files.push_back(path);
+        }
     }
 }
 
@@ -249,7 +286,9 @@ JobExecutionResult run_job(
             p.parameters.begin(),
             p.parameters.end());
 
-        return run_command("/usr/bin/python3", args);
+        r = run_command("/usr/bin/python3", args);
+        record_output_file_if_present(r, p.model_output_path);
+        return r;
     }
 
     case JobType::ML_INFERENCE:
@@ -277,7 +316,9 @@ JobExecutionResult run_job(
             p.output_path
         };
 
-        return run_command("/usr/bin/python3", args);
+        r = run_command("/usr/bin/python3", args);
+        record_output_file_if_present(r, p.output_path);
+        return r;
     }
 
     case JobType::CODE_COMPILATION:
@@ -291,7 +332,9 @@ JobExecutionResult run_job(
             p.output_path
         };
 
-        return run_command(p.compiler, args);
+        r = run_command(p.compiler, args);
+        record_output_file_if_present(r, p.output_path);
+        return r;
     }
 
     case JobType::AUTOMATED_TESTING:

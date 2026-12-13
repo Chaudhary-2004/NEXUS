@@ -18,7 +18,7 @@ The system provides a unified job execution interface, priority-based scheduling
 - **Network Protocol:** Messages use a common protocol with typed message payloads.
 - **Serialization:** Worker registrations, job assignments, and generic job results can be serialized and deserialized for network transmission.
 - **Remote Workers:** Remote workers register with the server, receive job assignments, execute jobs, and return results.
-- **Generic Execution Results:** Results contain an exit code, standard output, error information, optional numeric results, and generated output-file paths.
+- **Generic Execution Results:** Results contain an exit code, separately captured standard output and standard error, execution errors, optional numeric results, and generated output-file paths.
 - **Graceful Shutdown:** Worker and server shutdown paths close sockets and join their threads.
 
 ## Supported Job Types
@@ -147,6 +147,148 @@ Or use the Makefile target:
 ```bash
 make run
 ```
+
+
+
+
+
+
+
+
+
+
+
+## Running NEXUS
+
+NEXUS consists of two independently running components:
+
+1. **C++ Backend:** Handles job submission, scheduling, execution, and API communication.
+2. **React Frontend:** Provides the web dashboard for submitting jobs and monitoring execution.
+
+Both components must be running to use the complete web application.
+
+### 1. Start the C++ Backend
+
+Open a terminal in the project root directory:
+
+```bash
+cd NEXUS_Distributed_Compute_Engine
+```
+
+Build the backend:
+
+```bash
+make -j2
+```
+
+Start the NEXUS API server:
+
+```bash
+./build/nexus_api
+```
+
+The backend API runs on:
+
+```text
+http://localhost:8080
+```
+
+To verify that the server is running, open another terminal and execute:
+
+```bash
+curl http://localhost:8080/
+```
+
+The server should return a response similar to:
+
+```json
+{
+    "server": "NEXUS",
+    "status": "running"
+}
+```
+
+Keep this terminal running while using NEXUS.
+
+### 2. Start the React Frontend
+
+Open a second terminal and navigate to the frontend directory:
+
+```bash
+cd NEXUS_Distributed_Compute_Engine/frontend
+```
+
+Install the frontend dependencies (required for the initial setup):
+
+```bash
+npm install
+```
+
+Start the Vite development server:
+
+```bash
+npm run dev
+```
+
+The frontend will be available at:
+
+```text
+http://localhost:5173/NEXUS/
+```
+
+Open this URL in your browser to access the NEXUS dashboard.
+
+### 3. Execution Workflow
+
+Once both components are running:
+
+1. Open the NEXUS dashboard in your browser.
+2. Navigate to the Jobs section.
+3. Click **Create Job**.
+4. Select the supported job type and provide the required input.
+5. Submit the job to the NEXUS backend.
+6. The JobScheduler assigns the job to an available execution backend.
+7. Monitor its status through the dashboard.
+8. Open a completed job to inspect its execution result, standard output, standard error, exit code, and generated output files.
+
+### 4. Service Configuration
+
+| Component | Address | Purpose |
+|---|---|---|
+| C++ Backend | `localhost:8080` | HTTP API and job execution |
+| React Frontend | `localhost:5173/NEXUS/` | Web dashboard |
+| API Health Check | `localhost:8080/` | Verify backend availability |
+
+The frontend communicates with the backend through the configured Vite development proxy.
+
+### 5. Stopping NEXUS
+
+To stop the services:
+
+- Switch to the backend terminal and press `Ctrl + C`.
+- Switch to the frontend terminal and press `Ctrl + C`.
+
+### 6. Rebuilding the Backend
+
+Whenever backend source files are modified, rebuild the project:
+
+```bash
+make -j2
+```
+
+Then restart the backend:
+
+```bash
+./build/nexus_api
+```
+
+Frontend changes are handled automatically by the Vite development server.
+
+# NOTES TO RUN:
+# 1) in Terminal first run  ./build/nexus_api
+# 2) Open new terminal inside Frontend Folder and run  {npm run dev} cmd
+
+
 
 ## Testing
 
