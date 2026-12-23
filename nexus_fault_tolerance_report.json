@@ -1,0 +1,90 @@
+{
+    "project": "NEXUS",
+    "test": "Fault Tolerance and Recovery",
+    "configuration": {
+        "total_tasks": 10,
+        "workers": 4,
+        "max_retries": 2,
+        "workload_size": 300000
+    },
+    "summary": {
+        "successful_tasks": 9,
+        "permanently_failed_tasks": 1,
+        "total_retries": 3,
+        "execution_time_seconds": 0.12449029600065842
+    },
+    "successful_results": {
+        "0": {
+            "task_id": 0,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "1": {
+            "task_id": 1,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "4": {
+            "task_id": 4,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "2": {
+            "task_id": 2,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "6": {
+            "task_id": 6,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "5": {
+            "task_id": 5,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "8": {
+            "task_id": 8,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "9": {
+            "task_id": 9,
+            "attempt": 1,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        },
+        "3": {
+            "task_id": 3,
+            "attempt": 2,
+            "result": 528.3394250680936,
+            "checksum": "7ed21d6339cf6c5687a84187c3ded66a1681fa846a1ccedc93ce9b802a9ef478",
+            "status": "SUCCESS"
+        }
+    },
+    "failed_tasks": {
+        "7": "Simulated permanent computation failure"
+    },
+    "validation": {
+        "recoverable_failure_recovered": true,
+        "permanent_failure_detected": true,
+        "successful_results_preserved": true,
+        "overall_test_passed": true
+    }
+}

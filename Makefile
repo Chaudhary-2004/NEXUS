@@ -1,12 +1,18 @@
 
 CXX = g++
-CXXFLAGS = -Wall -Wextra -Wpedantic -std=c++20 -pthread
+CXXFLAGS = -Wall -Wextra -Wpedantic -std=c++20 -pthread -MMD -MP
 INCLUDE = -Iinclude
 
+# MySQL Connector/C++ library
+MYSQL_LIBS = -lmysqlcppconn
+
 # Common implementation files
-SRC = $(filter-out src/main.cpp src/api_main.cpp,$(shell find src -name '*.cpp'))
+SRC = $(filter-out src/main.cpp src/api_main.cpp src/database_test.cpp,$(shell find src -name '*.cpp'))
 
 OBJ = $(SRC:src/%.cpp=build/%.o)
+
+# Generated dependency files
+DEP = $(OBJ:.o=.d) build/main.d build/api_main.d
 
 TARGET = build/nexus
 API_TARGET = build/nexus_api
@@ -16,13 +22,11 @@ all: $(TARGET) $(API_TARGET)
 
 # NEXUS main executable
 $(TARGET): $(OBJ) build/main.o
-	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $^ -o $@
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(MYSQL_LIBS)
 
 # NEXUS API executable
 $(API_TARGET): $(OBJ) build/api_main.o
-	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $^ -o $@
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(MYSQL_LIBS)
 
 # Compile common source files
 build/%.o: src/%.cpp
@@ -48,17 +52,20 @@ run: $(TARGET)
 	./$(TARGET)
 
 # Run API server
-api: $(API_TARGET)
-	@echo ""
-	@echo "=================================="
-	@echo "       NEXUS API SERVER"
-	@echo "=================================="
-	@echo "Address: http://127.0.0.1:8080"
-	@echo "=================================="
+api: run-api
+
+run-api: $(API_TARGET)
+	@if [ -z "$$NEXUS_DB_PASSWORD" ]; then \
+		echo "Error: NEXUS_DB_PASSWORD is not set."; \
+		exit 1; \
+	fi
 	./$(API_TARGET)
 
 # Clean build files
 clean:
 	rm -rf build
 
-.PHONY: all run api clean
+# Include compiler-generated dependencies
+-include $(DEP)
+
+.PHONY: all run api run-api clean

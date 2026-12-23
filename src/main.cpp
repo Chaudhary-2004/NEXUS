@@ -1031,8 +1031,7 @@ int main()
     assert(python_remote_job->get_status() == JobStatus::SUCCEEDED);
     assert(python_remote_job->get_result().has_value());
 
-    const auto &python_result =
-        python_remote_job->get_result().value();
+    auto python_result = python_remote_job->get_result().value();
 
     assert(python_result.exit_code == 0);
 
@@ -1095,7 +1094,7 @@ int main()
         assert(native_job->get_status() == JobStatus::SUCCEEDED);
         assert(native_job->get_result().has_value());
 
-        const auto &r = native_job->get_result().value();
+        auto r = native_job->get_result().value();
 
         assert(r.exit_code == 0);
         assert(r.output.find("Hello from NEXUS") != string::npos);
@@ -1156,7 +1155,7 @@ int main()
 
         assert(failed_job->get_result().has_value());
 
-        const auto &r = failed_job->get_result().value();
+        auto r = failed_job->get_result().value();
 
         assert(r.exit_code == 7);
         assert(r.output.find("NEXUS_ERROR_OUTPUT") != string::npos);
@@ -1200,7 +1199,7 @@ int main()
         assert(python_job->get_status() == JobStatus::SUCCEEDED);
         assert(python_job->get_result().has_value());
 
-        const auto &r = python_job->get_result().value();
+        auto r = python_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1258,7 +1257,7 @@ int main()
         assert(ml_job->get_status() == JobStatus::SUCCEEDED);
         assert(ml_job->get_result().has_value());
 
-        const auto &r = ml_job->get_result().value();
+        auto r = ml_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1320,7 +1319,7 @@ int main()
         assert(inference_job->get_status() == JobStatus::SUCCEEDED);
         assert(inference_job->get_result().has_value());
 
-        const auto &r = inference_job->get_result().value();
+        auto r = inference_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1379,7 +1378,7 @@ int main()
         assert(data_job->get_status() == JobStatus::SUCCEEDED);
         assert(data_job->get_result().has_value());
 
-        const auto &r = data_job->get_result().value();
+        auto r = data_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1431,7 +1430,7 @@ int main()
         assert(compile_job->get_status() == JobStatus::SUCCEEDED);
         assert(compile_job->get_result().has_value());
 
-        const auto &r = compile_job->get_result().value();
+        auto r = compile_job->get_result().value();
 
         assert(r.exit_code == 0);
         assert(r.output_files.size() == 1);
@@ -1484,7 +1483,7 @@ int main()
         assert(testing_job->get_status() == JobStatus::SUCCEEDED);
         assert(testing_job->get_result().has_value());
 
-        const auto &r = testing_job->get_result().value();
+        auto r = testing_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1535,7 +1534,7 @@ int main()
         assert(ml_job->get_status() == JobStatus::SUCCEEDED);
         assert(ml_job->get_result().has_value());
 
-        const auto &r = ml_job->get_result().value();
+        auto r = ml_job->get_result().value();
 
         assert(r.exit_code == 0);
         assert(r.output.find("NEXUS ML Training Started") != string::npos);
@@ -1581,7 +1580,7 @@ int main()
         assert(inference_job->get_status() == JobStatus::SUCCEEDED);
         assert(inference_job->get_result().has_value());
 
-        const auto &r = inference_job->get_result().value();
+        auto r = inference_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1630,7 +1629,7 @@ int main()
         assert(data_job->get_status() == JobStatus::SUCCEEDED);
         assert(data_job->get_result().has_value());
 
-        const auto &r = data_job->get_result().value();
+        auto r = data_job->get_result().value();
 
         assert(r.exit_code == 0);
         assert(r.output.find("NEXUS Data Processing Started") != string::npos);
@@ -1676,7 +1675,7 @@ int main()
         assert(compile_job->get_status() == JobStatus::SUCCEEDED);
         assert(compile_job->get_result().has_value());
 
-        const auto &r = compile_job->get_result().value();
+        auto r = compile_job->get_result().value();
 
         assert(r.exit_code == 0);
         assert(!r.output_files.empty());
@@ -1719,7 +1718,7 @@ int main()
         assert(testing_job->get_status() == JobStatus::SUCCEEDED);
         assert(testing_job->get_result().has_value());
 
-        const auto &r = testing_job->get_result().value();
+        auto r = testing_job->get_result().value();
 
         assert(r.exit_code == 0);
 
@@ -1770,7 +1769,7 @@ int main()
         assert(execute_job->get_status() == JobStatus::SUCCEEDED);
         assert(execute_job->get_result().has_value());
 
-        const auto &r = execute_job->get_result().value();
+        auto r = execute_job->get_result().value();
 
         assert(r.exit_code == 0);
         assert(!execute_job->get_worker_id().empty());
