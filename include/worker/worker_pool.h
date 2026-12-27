@@ -1,8 +1,10 @@
+
 #ifndef WORKER_POOL_H
 #define WORKER_POOL_H
 
 #include "queue/job_queue.h"
 #include "worker/job_executor.h"
+#include "database/database.h"
 
 #include <condition_variable>
 #include <cstddef>
@@ -15,9 +17,13 @@
 class WorkerPool : public JobExecutor
 {
 private:
-    JobQueue& queue;
+    JobQueue &queue;
 
+    Database *database = nullptr;
+
+    // Protects worker pool state
     std::mutex pool_mutex;
+
     std::condition_variable job_available;
     std::condition_variable all_jobs_completed;
 
@@ -28,19 +34,25 @@ private:
 
     void worker_loop(size_t worker_number);
 
-    JobExecutionResult  execute_job(const Job& job);
+    JobExecutionResult execute_job(const Job &job);
 
 public:
-    WorkerPool(JobQueue& queue, size_t worker_count);
+    WorkerPool(
+        JobQueue &queue,
+        size_t worker_count,
+        Database *db = nullptr
+    );
 
     ~WorkerPool();
 
-    WorkerPool(const WorkerPool&) = delete;
-    WorkerPool& operator=(const WorkerPool&) = delete;
+    WorkerPool(const WorkerPool &) = delete;
+    WorkerPool &operator=(const WorkerPool &) = delete;
 
     void submit(std::shared_ptr<Job> job) override;
+
     void wait_idle() override;
-    bool cancel_job(const std::string& job_id) override;
+
+    bool cancel_job(const std::string &job_id) override;
 
     void shutdown() override;
 };

@@ -11,8 +11,8 @@ using namespace std;
 // CONSTRUCTOR
 // ==========================================
 
-WorkerPool::WorkerPool(JobQueue &q, size_t worker_count)
-    : queue(q)
+WorkerPool::WorkerPool(JobQueue &q, size_t worker_count, Database *db)
+    : queue(q), database(db)
 {
     if (worker_count == 0)
     {
@@ -124,9 +124,64 @@ void WorkerPool::worker_loop(size_t worker_number)
             active_workers++;
         }
 
-        // Skip cancelled jobs
+        // Helper: persist only states that represent a completed attempt
+        // or a terminal job state.
+        auto persist_job_state = [&](const JobExecutionResult *result)
+        {
+            if (database == nullptr)
+            {
+                return;
+            }
+
+            string status;
+
+            switch (job->get_status())
+            {
+            case JobStatus::RETRYING:
+                status = "RETRYING";
+                break;
+
+            case JobStatus::SUCCEEDED:
+                status = "SUCCEEDED";
+                break;
+
+            case JobStatus::FAILED:
+                status = "FAILED";
+                break;
+
+            case JobStatus::CANCELLED:
+                status = "CANCELLED";
+                break;
+
+            default:
+                // Do not overwrite the database with an incorrect state.
+                return;
+            }
+
+            try
+            {
+                // Database handles its own mutex internally.
+                database->update_job_finished(
+                    job->get_spec().id,
+                    status,
+                    result);
+            }
+            catch (const exception &e)
+            {
+                cerr << "Database update error for job "
+                     << job->get_spec().id
+                     << ": " << e.what() << "\n";
+            }
+        };
+
+        // ==========================================
+        // SKIP CANCELLED JOBS
+        // ==========================================
+
         if (job->get_status() == JobStatus::CANCELLED)
         {
+            persist_job_state(nullptr);
+
             {
                 lock_guard<mutex> lock(pool_mutex);
                 active_workers--;
@@ -141,9 +196,38 @@ void WorkerPool::worker_loop(size_t worker_number)
 
         try
         {
+            // ----------------------------------
+            // 1. MARK JOB AS RUNNING
+            // ----------------------------------
+
             job->mark_running(worker_id);
 
+            if (database != nullptr)
+            {
+                try
+                {
+                    database->update_job_running(
+                        job->get_spec().id,
+                        worker_id,
+                        job->get_attempt_count());
+                }
+                catch (const exception &e)
+                {
+                    cerr << "Database update error for job "
+                         << job->get_spec().id
+                         << ": " << e.what() << "\n";
+                }
+            }
+
+            // ----------------------------------
+            // 2. EXECUTE JOB
+            // ----------------------------------
+
             JobExecutionResult result = execute_job(*job);
+
+            // ----------------------------------
+            // 3. CHECK EXECUTION RESULT
+            // ----------------------------------
 
             if (result.exit_code == 0)
             {
@@ -169,31 +253,68 @@ void WorkerPool::worker_loop(size_t worker_number)
                      << job->get_spec().id
                      << " | " << result.error << "\n";
             }
+
+            // ----------------------------------
+            // 4. SAVE RESULT / STATUS TO MYSQL
+            // ----------------------------------
+
+            // Save numeric results in output if normal output is empty.
+            if (result.output.empty() && result.numeric_result.has_value())
+            {
+                result.output = to_string(*result.numeric_result);
+            }
+
+            persist_job_state(&result);
         }
         catch (const exception &e)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
                 JobExecutionResult result;
+
                 result.exit_code = 1;
                 result.error = e.what();
+
                 job->mark_failed(result);
             }
 
             cout << worker_id << " failed job "
                  << job->get_spec().id
                  << " | " << e.what() << "\n";
+
+            // Retrieve the result stored inside the Job.
+            // This also handles the case where mark_failed()
+            // moved the job to RETRYING.
+            auto job_result = job->get_result();
+
+            persist_job_state(
+                job_result ? &job_result.value() : nullptr);
         }
         catch (...)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
                 JobExecutionResult result;
+
                 result.exit_code = 1;
                 result.error = "Unknown execution error";
+
                 job->mark_failed(result);
             }
+
+            cerr << worker_id
+                 << " encountered an unknown error\n";
+
+            // Retrieve the result stored inside the Job.
+            auto job_result = job->get_result();
+
+            persist_job_state(
+                job_result ? &job_result.value() : nullptr);
         }
+
+        // ----------------------------------
+        // 5. REQUEUE IF RETRYING
+        // ----------------------------------
 
         if (job->get_status() == JobStatus::RETRYING)
         {
@@ -204,6 +325,10 @@ void WorkerPool::worker_loop(size_t worker_number)
 
             job_available.notify_one();
         }
+
+        // ----------------------------------
+        // 6. MARK WORKER AS IDLE
+        // ----------------------------------
 
         {
             lock_guard<mutex> lock(pool_mutex);
@@ -254,6 +379,10 @@ void WorkerPool::shutdown()
 
     workers.clear();
 }
+
+// ==========================================
+// CANCEL JOB
+// ==========================================
 
 bool WorkerPool::cancel_job(const string &job_id)
 {

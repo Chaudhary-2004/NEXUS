@@ -1,99 +1,14 @@
+
 #include "core/job.h"
+
 #include <stdexcept>
+#include <mutex>
 
-void Job::mark_queued()
-{
-    if (status != JobStatus::SUBMITTED &&
-        status != JobStatus::RETRYING)
-    {
-        throw std::logic_error("Invalid transition to QUEUED");
-    }
+using namespace std;
 
-    status = JobStatus::QUEUED;
-}
-
-void Job::mark_running(const string &worker)
-{
-    if (worker.empty())
-    {
-        throw std::invalid_argument("Worker ID cannot be empty");
-    }
-
-    if (status != JobStatus::QUEUED)
-    {
-        throw std::logic_error("Only QUEUED jobs can run");
-    }
-
-    if (attempt_count >= spec.max_attempts)
-    {
-        throw std::logic_error("Maximum attempts exceeded");
-    }
-    error.clear();
-    result.reset();
-    status = JobStatus::RUNNING;
-    worker_id = worker;
-    attempt_count++;
-
-    started_at = chrono::system_clock::now();
-}
-
-void Job::mark_succeeded(long long value)
-{
-    JobExecutionResult r;
-    r.numeric_result = value;
-
-    mark_succeeded(r);
-}
-
-void Job::mark_succeeded(const JobExecutionResult &r)
-{
-    if (status != JobStatus::RUNNING)
-    {
-        throw std::logic_error("Only RUNNING jobs can succeed");
-    }
-
-    result = r;
-    error.clear();
-    status = JobStatus::SUCCEEDED;
-    finished_at = chrono::system_clock::now();
-}
-
-void Job::mark_failed(const string &message)
-{
-    if (status != JobStatus::RUNNING)
-    {
-        throw std::logic_error("Only RUNNING jobs can fail");
-    }
-
-    error = message;
-
-    if (attempt_count < spec.max_attempts)
-    {
-        status = JobStatus::RETRYING;
-    }
-    else
-    {
-        status = JobStatus::FAILED;
-        finished_at = chrono::system_clock::now();
-    }
-}
-
-void Job::mark_failed(const JobExecutionResult &r)
-{
-    result = r;
-    mark_failed(r.error);
-}
-void Job::mark_cancelled()
-{
-    if (status != JobStatus::SUBMITTED &&
-        status != JobStatus::QUEUED)
-    {
-        throw std::logic_error("Job cannot be cancelled in current state");
-    }
-
-    status = JobStatus::CANCELLED;
-    finished_at = chrono::system_clock::now();
-}
+// =========================================
+// CONSTRUCTOR
+// =========================================
 
 Job::Job(const JobSpec &s)
     : spec(s),
@@ -158,6 +73,10 @@ Job::Job(const JobSpec &s)
     }
 }
 
+// =========================================
+// GETTERS
+// =========================================
+
 const JobSpec &Job::get_spec() const
 {
     return spec;
@@ -165,25 +84,202 @@ const JobSpec &Job::get_spec() const
 
 JobStatus Job::get_status() const
 {
+    lock_guard<mutex> lock(job_mutex);
     return status;
 }
 
 int Job::get_attempt_count() const
 {
+    lock_guard<mutex> lock(job_mutex);
     return attempt_count;
 }
 
-const optional<JobExecutionResult> &Job::get_result() const
+optional<JobExecutionResult> Job::get_result() const
 {
+    lock_guard<mutex> lock(job_mutex);
     return result;
 }
 
-const string &Job::get_error() const
+string Job::get_error() const
 {
+    lock_guard<mutex> lock(job_mutex);
     return error;
 }
 
-const string &Job::get_worker_id() const
+string Job::get_worker_id() const
 {
+    lock_guard<mutex> lock(job_mutex);
     return worker_id;
+}
+
+// =========================================
+// TIMESTAMP GETTERS
+// =========================================
+
+chrono::system_clock::time_point Job::get_created_at() const
+{
+    lock_guard<mutex> lock(job_mutex);
+    return created_at;
+}
+
+optional<chrono::system_clock::time_point>
+Job::get_started_at() const
+{
+    lock_guard<mutex> lock(job_mutex);
+    return started_at;
+}
+
+optional<chrono::system_clock::time_point>
+Job::get_finished_at() const
+{
+    lock_guard<mutex> lock(job_mutex);
+    return finished_at;
+}
+
+// =========================================
+// MARK QUEUED
+// =========================================
+
+void Job::mark_queued()
+{
+    lock_guard<mutex> lock(job_mutex);
+
+    if (status != JobStatus::SUBMITTED &&
+        status != JobStatus::RETRYING)
+    {
+        throw logic_error("Invalid transition to QUEUED");
+    }
+
+    status = JobStatus::QUEUED;
+}
+
+// =========================================
+// MARK RUNNING
+// =========================================
+
+void Job::mark_running(const string &worker)
+{
+    if (worker.empty())
+    {
+        throw invalid_argument("Worker ID cannot be empty");
+    }
+
+    lock_guard<mutex> lock(job_mutex);
+
+    if (status != JobStatus::QUEUED)
+    {
+        throw logic_error("Only QUEUED jobs can run");
+    }
+
+    if (attempt_count >= spec.max_attempts)
+    {
+        throw logic_error("Maximum attempts exceeded");
+    }
+
+    error.clear();
+    result.reset();
+
+    status = JobStatus::RUNNING;
+    worker_id = worker;
+    attempt_count++;
+
+    // Preserve the first execution start time across retries.
+    if (!started_at.has_value())
+    {
+        started_at = chrono::system_clock::now();
+    }
+}
+
+// =========================================
+// MARK SUCCEEDED
+// =========================================
+
+void Job::mark_succeeded(long long value)
+{
+    JobExecutionResult r;
+    r.numeric_result = value;
+
+    mark_succeeded(r);
+}
+
+void Job::mark_succeeded(const JobExecutionResult &r)
+{
+    lock_guard<mutex> lock(job_mutex);
+
+    if (status != JobStatus::RUNNING)
+    {
+        throw logic_error("Only RUNNING jobs can succeed");
+    }
+
+    result = r;
+    error.clear();
+    status = JobStatus::SUCCEEDED;
+    finished_at = chrono::system_clock::now();
+}
+
+// =========================================
+// MARK FAILED
+// =========================================
+
+void Job::mark_failed(const string &message)
+{
+    lock_guard<mutex> lock(job_mutex);
+
+    if (status != JobStatus::RUNNING)
+    {
+        throw logic_error("Only RUNNING jobs can fail");
+    }
+
+    error = message;
+
+    if (attempt_count < spec.max_attempts)
+    {
+        status = JobStatus::RETRYING;
+    }
+    else
+    {
+        status = JobStatus::FAILED;
+        finished_at = chrono::system_clock::now();
+    }
+}
+
+void Job::mark_failed(const JobExecutionResult &r)
+{
+    lock_guard<mutex> lock(job_mutex);
+
+    if (status != JobStatus::RUNNING)
+    {
+        throw logic_error("Only RUNNING jobs can fail");
+    }
+
+    result = r;
+    error = r.error;
+
+    if (attempt_count < spec.max_attempts)
+    {
+        status = JobStatus::RETRYING;
+    }
+    else
+    {
+        status = JobStatus::FAILED;
+        finished_at = chrono::system_clock::now();
+    }
+}
+
+// =========================================
+// MARK CANCELLED
+// =========================================
+
+void Job::mark_cancelled()
+{
+    lock_guard<mutex> lock(job_mutex);
+
+    if (status != JobStatus::SUBMITTED &&
+        status != JobStatus::QUEUED)
+    {
+        throw logic_error("Job cannot be cancelled in current state");
+    }
+
+    status = JobStatus::CANCELLED;
+    finished_at = chrono::system_clock::now();
 }

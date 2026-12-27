@@ -51,3 +51,9 @@ frontend/.vite/
 # ==============================
 tests/sample_output.txt
 tests/processed_output.txt
+
+database_test
+mysql_test
+build/
+*.o
+*.d

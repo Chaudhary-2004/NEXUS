@@ -8,7 +8,9 @@
 #include <memory>
 #include <mutex>
 #include <cstdint>
-
+#include <vector>
+#include <string>
+#include <cstddef>
 struct QueueEntry
 {
     std::shared_ptr<Job> job;
@@ -41,6 +43,7 @@ public:
     size_t size() const;
 
     bool empty() const;
+
     bool cancel_job(const std::string& job_id);
 };
 
