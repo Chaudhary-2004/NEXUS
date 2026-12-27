@@ -25,7 +25,6 @@
 #include "http_parser.hpp"
 #include "http_router.hpp"
 
-
 #include <array>
 #include <random>
 #include <sstream>
@@ -33,7 +32,6 @@
 
 using namespace std;
 using json = nlohmann::json;
-
 
 // =====================================================
 // CONFIGURATION
@@ -43,12 +41,11 @@ constexpr int PORT = 8080;
 constexpr size_t MAX_REQUEST_SIZE = 1024 * 1024;
 constexpr size_t WORKER_COUNT = 4;
 
-
 // =====================================================
 // SEND COMPLETE HTTP RESPONSE
 // =====================================================
 
-bool send_all(int client_fd, const string& response)
+bool send_all(int client_fd, const string &response)
 {
     size_t sent = 0;
 
@@ -58,8 +55,7 @@ bool send_all(int client_fd, const string& response)
             client_fd,
             response.data() + sent,
             response.size() - sent,
-            MSG_NOSIGNAL
-        );
+            MSG_NOSIGNAL);
 
         if (bytes == -1)
         {
@@ -79,15 +75,13 @@ bool send_all(int client_fd, const string& response)
     return true;
 }
 
-
 // =====================================================
 // HTTP RESPONSE GENERATION
 // =====================================================
 
 void send_response(
     int client_fd,
-    const HttpResponse& res
-)
+    const HttpResponse &res)
 {
     string response =
         "HTTP/1.1 " + to_string(res.status) + " " +
@@ -107,24 +101,20 @@ void send_response(
     send_all(client_fd, response);
 }
 
-
 void send_response(
     int client_fd,
     int status,
-    const string& status_text,
-    const string& body
-)
+    const string &status_text,
+    const string &body)
 {
     HttpResponse res{
         status,
         status_text,
         "text/plain; charset=utf-8",
-        body
-    };
+        body};
 
     send_response(client_fd, res);
 }
-
 
 // =====================================================
 // JOB STATUS CONVERSION
@@ -134,31 +124,30 @@ string job_status_to_string(JobStatus status)
 {
     switch (status)
     {
-        case JobStatus::SUBMITTED:
-            return "SUBMITTED";
+    case JobStatus::SUBMITTED:
+        return "SUBMITTED";
 
-        case JobStatus::QUEUED:
-            return "QUEUED";
+    case JobStatus::QUEUED:
+        return "QUEUED";
 
-        case JobStatus::RUNNING:
-            return "RUNNING";
+    case JobStatus::RUNNING:
+        return "RUNNING";
 
-        case JobStatus::RETRYING:
-            return "RETRYING";
+    case JobStatus::RETRYING:
+        return "RETRYING";
 
-        case JobStatus::SUCCEEDED:
-            return "SUCCEEDED";
+    case JobStatus::SUCCEEDED:
+        return "SUCCEEDED";
 
-        case JobStatus::FAILED:
-            return "FAILED";
+    case JobStatus::FAILED:
+        return "FAILED";
 
-        case JobStatus::CANCELLED:
-            return "CANCELLED";
+    case JobStatus::CANCELLED:
+        return "CANCELLED";
     }
 
     return "UNKNOWN";
 }
-
 
 // =====================================================
 // JOB TYPE CONVERSION
@@ -168,41 +157,39 @@ string job_type_to_string(JobType type)
 {
     switch (type)
     {
-        case JobType::SUM_RANGE:
-            return "SUM_RANGE";
+    case JobType::SUM_RANGE:
+        return "SUM_RANGE";
 
-        case JobType::PYTHON_SCRIPT:
-            return "PYTHON_SCRIPT";
+    case JobType::PYTHON_SCRIPT:
+        return "PYTHON_SCRIPT";
 
-        case JobType::ML_TRAINING:
-            return "ML_TRAINING";
+    case JobType::ML_TRAINING:
+        return "ML_TRAINING";
 
-        case JobType::ML_INFERENCE:
-            return "ML_INFERENCE";
+    case JobType::ML_INFERENCE:
+        return "ML_INFERENCE";
 
-        case JobType::DATA_PROCESSING:
-            return "DATA_PROCESSING";
+    case JobType::DATA_PROCESSING:
+        return "DATA_PROCESSING";
 
-        case JobType::NATIVE_EXECUTABLE:
-            return "NATIVE_EXECUTABLE";
+    case JobType::NATIVE_EXECUTABLE:
+        return "NATIVE_EXECUTABLE";
 
-        case JobType::CODE_COMPILATION:
-            return "CODE_COMPILATION";
+    case JobType::CODE_COMPILATION:
+        return "CODE_COMPILATION";
 
-        case JobType::AUTOMATED_TESTING:
-            return "AUTOMATED_TESTING";
+    case JobType::AUTOMATED_TESTING:
+        return "AUTOMATED_TESTING";
     }
 
     return "UNKNOWN";
 }
 
-
 // =====================================================
 // CONVERT JOB OBJECT INTO JSON
 // =====================================================
 
-
-json job_to_json(const shared_ptr<Job>& job)
+json job_to_json(const shared_ptr<Job> &job)
 {
     // Take one local copy of the result.
     auto job_result = job->get_result();
@@ -236,12 +223,11 @@ json job_to_json(const shared_ptr<Job>& job)
 
         {"execution_error", ""},
 
-        {"output_files", json::array()}
-    };
+        {"output_files", json::array()}};
 
     if (job_result.has_value())
     {
-        const auto& result = job_result.value();
+        const auto &result = job_result.value();
 
         response["result"] =
             result.numeric_result
@@ -267,13 +253,11 @@ json job_to_json(const shared_ptr<Job>& job)
     return response;
 }
 
-
-
 // =====================================================
 // CONVERT PERSISTED MYSQL JOB INTO JSON
 // =====================================================
 
-json persisted_job_to_json(const PersistedJob& job)
+json persisted_job_to_json(const PersistedJob &job)
 {
     // Convert the stored payload string back into JSON.
     json payload = json::object();
@@ -310,24 +294,26 @@ json persisted_job_to_json(const PersistedJob& job)
 
         {"error", job.error},
 
-        {"result", nullptr},
+        {"result",
+         job.numeric_result
+             ? json(*job.numeric_result)
+             : json(nullptr)},
 
-        {"exit_code", nullptr},
+        {"exit_code",
+         job.exit_code
+             ? json(*job.exit_code)
+             : json(nullptr)},
 
         {"output", job.output},
-
-        {"stderr", ""},
-
+        {"stderr", job.standard_error},
         {"execution_error", job.error},
-
-        {"output_files", json::array()},
+        {"output_files", job.output_files},
 
         {"created_at", job.created_at},
 
         {"started_at", job.started_at},
 
-        {"completed_at", job.completed_at}
-    };
+        {"completed_at", job.completed_at}};
 
     return response;
 }
@@ -336,14 +322,13 @@ json persisted_job_to_json(const PersistedJob& job)
 // MAIN
 // =====================================================
 
-
 string generate_job_id()
 {
     random_device rd;
 
     array<uint8_t, 16> bytes{};
 
-    for (auto& b : bytes)
+    for (auto &b : bytes)
     {
         b = static_cast<uint8_t>(rd() & 0xFF);
     }
@@ -379,7 +364,6 @@ int main()
     cout << "       NEXUS DISTRIBUTED COMPUTE ENGINE\n";
     cout << "========================================\n";
 
-
     // =================================================
     // 1. INITIALIZE DATABASE
     // =================================================
@@ -392,7 +376,7 @@ int main()
 
         database.test_connection();
     }
-    catch (const exception& e)
+    catch (const exception &e)
     {
         cerr << "Database initialization failed: "
              << e.what() << endl;
@@ -400,13 +384,11 @@ int main()
         return 1;
     }
 
-
     // =================================================
     // 2. INITIALIZE JOB QUEUE
     // =================================================
 
     JobQueue job_queue;
-
 
     // =================================================
     // 3. INITIALIZE WORKER POOL
@@ -415,9 +397,7 @@ int main()
     WorkerPool worker_pool(
         job_queue,
         WORKER_COUNT,
-        &database
-    );
-
+        &database);
 
     // =================================================
     // 4. INITIALIZE JOB SCHEDULER
@@ -425,13 +405,10 @@ int main()
 
     JobScheduler scheduler(
         worker_pool,
-        database
-    );
-
+        database);
 
     cout << "\nNEXUS execution infrastructure initialized.\n";
     cout << "Worker threads: " << WORKER_COUNT << "\n";
-
 
     // =================================================
     // 5. CREATE TCP SERVER SOCKET
@@ -440,15 +417,13 @@ int main()
     int server_fd = socket(
         AF_INET,
         SOCK_STREAM,
-        0
-    );
+        0);
 
     if (server_fd == -1)
     {
         perror("socket failed");
         return 1;
     }
-
 
     // =================================================
     // 6. ENABLE ADDRESS REUSE
@@ -461,8 +436,7 @@ int main()
             SOL_SOCKET,
             SO_REUSEADDR,
             &opt,
-            sizeof(opt)
-        ) == -1)
+            sizeof(opt)) == -1)
     {
         perror("setsockopt failed");
 
@@ -470,7 +444,6 @@ int main()
 
         return 1;
     }
-
 
     // =================================================
     // 7. CONFIGURE SERVER ADDRESS
@@ -485,16 +458,14 @@ int main()
     server_addr.sin_addr.s_addr =
         htonl(INADDR_LOOPBACK);
 
-
     // =================================================
     // 8. BIND SOCKET
     // =================================================
 
     if (bind(
             server_fd,
-            (sockaddr*)&server_addr,
-            sizeof(server_addr)
-        ) == -1)
+            (sockaddr *)&server_addr,
+            sizeof(server_addr)) == -1)
     {
         perror("bind failed");
 
@@ -502,7 +473,6 @@ int main()
 
         return 1;
     }
-
 
     // =================================================
     // 9. START LISTENING
@@ -517,19 +487,16 @@ int main()
         return 1;
     }
 
-
     cout << "\n========================================\n";
     cout << "NEXUS API SERVER STARTED\n";
     cout << "Address: http://127.0.0.1:" << PORT << "\n";
     cout << "========================================\n";
-
 
     // =================================================
     // 10. INITIALIZE HTTP ROUTER
     // =================================================
 
     HttpRouter router;
-
 
     // =================================================
     // GET /
@@ -539,7 +506,7 @@ int main()
     router.add_route(
         "GET",
         "/",
-        [](const HttpRequest& request)
+        [](const HttpRequest &request)
         {
             (void)request;
 
@@ -548,70 +515,58 @@ int main()
                 "OK",
                 "application/json",
 
-                R"({"server":"NEXUS","status":"running"})"
-            };
-        }
-    );
-
+                R"({"server":"NEXUS","status":"running"})"};
+        });
 
     // =================================================
     // GET /jobs
     // RETRIEVE ALL JOBS
     // =================================================
 
-
-router.add_route(
-    "GET",
-    "/jobs",
-    [&scheduler](const HttpRequest& request)
-    {
-        (void)request;
-
-        try
+    router.add_route(
+        "GET",
+        "/jobs",
+        [&scheduler](const HttpRequest &request)
         {
-            // Retrieve ALL jobs from MySQL.
-            auto jobs = scheduler.get_job_history();
+            (void)request;
 
-            json job_list = json::array();
-
-            for (const auto& job : jobs)
+            try
             {
-                job_list.push_back(
-                    persisted_job_to_json(job)
-                );
+                // Retrieve ALL jobs from MySQL.
+                auto jobs = scheduler.get_job_history();
+
+                json job_list = json::array();
+
+                for (const auto &job : jobs)
+                {
+                    job_list.push_back(
+                        persisted_job_to_json(job));
+                }
+
+                json response = {
+
+                    {"total", jobs.size()},
+
+                    {"jobs", job_list}};
+
+                return HttpResponse{
+                    200,
+                    "OK",
+                    "application/json",
+                    response.dump(4)};
             }
+            catch (const exception &e)
+            {
+                json response = {
+                    {"error", e.what()}};
 
-            json response = {
-
-                {"total", jobs.size()},
-
-                {"jobs", job_list}
-            };
-
-            return HttpResponse{
-                200,
-                "OK",
-                "application/json",
-                response.dump(4)
-            };
-        }
-        catch (const exception& e)
-        {
-            json response = {
-                {"error", e.what()}
-            };
-
-            return HttpResponse{
-                500,
-                "Internal Server Error",
-                "application/json",
-                response.dump()
-            };
-        }
-    }
-);
-
-
+                return HttpResponse{
+                    500,
+                    "Internal Server Error",
+                    "application/json",
+                    response.dump()};
+            }
+        });
 
     // =================================================
     // POST /jobs
@@ -621,71 +576,59 @@ router.add_route(
     router.add_route(
         "POST",
         "/jobs",
-        [&scheduler](const HttpRequest& request)
+        [&scheduler](const HttpRequest &request)
         {
             using json = nlohmann::json;
-
-            
 
             try
             {
                 // Parse incoming JSON
 
                 json data = json::parse(
-                    request.body
-                );
-
+                    request.body);
 
                 // Validate operation
 
                 if (
                     !data.contains("operation") ||
-                    !data["operation"].is_string()
-                )
+                    !data["operation"].is_string())
                 {
                     return HttpResponse{
                         400,
                         "Bad Request",
                         "application/json",
 
-                        R"({"error":"operation must be a string"})"
-                    };
+                        R"({"error":"operation must be a string"})"};
                 }
-
 
                 const string operation =
                     data["operation"].get<string>();
-
 
                 JobType job_type;
 
                 JobPayload payload;
 
-
                 // Helper: required string
 
                 auto required_string =
-                    [&data](const string& key) -> string
+                    [&data](const string &key) -> string
                 {
                     if (
                         !data.contains(key) ||
                         !data[key].is_string() ||
-                        data[key].get<string>().empty()
-                    )
+                        data[key].get<string>().empty())
                     {
                         throw invalid_argument(
-                            key + " must be a non-empty string"
-                        );
+                            key + " must be a non-empty string");
                     }
 
                     return data[key].get<string>();
                 };
 
-
                 // Helper: optional vector of strings
 
                 auto string_vector =
-                    [&data](const string& key) -> vector<string>
+                    [&data](const string &key) -> vector<string>
                 {
                     vector<string> values;
 
@@ -695,27 +638,23 @@ router.add_route(
                     if (!data[key].is_array())
                     {
                         throw invalid_argument(
-                            key + " must be an array of strings"
-                        );
+                            key + " must be an array of strings");
                     }
 
-                    for (const auto& item : data[key])
+                    for (const auto &item : data[key])
                     {
                         if (!item.is_string())
                         {
                             throw invalid_argument(
-                                key + " must contain only strings"
-                            );
+                                key + " must contain only strings");
                         }
 
                         values.push_back(
-                            item.get<string>()
-                        );
+                            item.get<string>());
                     }
 
                     return values;
                 };
-
 
                 // =====================================
                 // SUM RANGE
@@ -729,12 +668,10 @@ router.add_route(
                         !data.contains("start") ||
                         !data["start"].is_number_integer() ||
                         !data.contains("end") ||
-                        !data["end"].is_number_integer()
-                    )
+                        !data["end"].is_number_integer())
                     {
                         throw invalid_argument(
-                            "start and end must be integers"
-                        );
+                            "start and end must be integers");
                     }
 
                     long long start =
@@ -746,16 +683,13 @@ router.add_route(
                     if (start > end)
                     {
                         throw invalid_argument(
-                            "start cannot be greater than end"
-                        );
+                            "start cannot be greater than end");
                     }
 
                     payload = SumPayload{
                         start,
-                        end
-                    };
+                        end};
                 }
-
 
                 // =====================================
                 // PYTHON SCRIPT
@@ -767,10 +701,8 @@ router.add_route(
 
                     payload = PythonPayload{
                         required_string("script_path"),
-                        string_vector("arguments")
-                    };
+                        string_vector("arguments")};
                 }
-
 
                 // =====================================
                 // ML TRAINING
@@ -784,10 +716,8 @@ router.add_route(
                         required_string("script_path"),
                         required_string("dataset_path"),
                         required_string("model_output_path"),
-                        string_vector("parameters")
-                    };
+                        string_vector("parameters")};
                 }
-
 
                 // =====================================
                 // ML INFERENCE
@@ -800,10 +730,8 @@ router.add_route(
                     payload = MLInferencePayload{
                         required_string("script_path"),
                         required_string("model_path"),
-                        required_string("input_path")
-                    };
+                        required_string("input_path")};
                 }
-
 
                 // =====================================
                 // DATA PROCESSING
@@ -816,10 +744,8 @@ router.add_route(
                     payload = DataProcessingPayload{
                         required_string("script_path"),
                         required_string("input_path"),
-                        required_string("output_path")
-                    };
+                        required_string("output_path")};
                 }
-
 
                 // =====================================
                 // NATIVE EXECUTABLE
@@ -831,10 +757,8 @@ router.add_route(
 
                     payload = NativeExecutablePayload{
                         required_string("executable_path"),
-                        string_vector("arguments")
-                    };
+                        string_vector("arguments")};
                 }
-
 
                 // =====================================
                 // CODE COMPILATION
@@ -847,10 +771,8 @@ router.add_route(
                     payload = CompilationPayload{
                         required_string("source_path"),
                         required_string("output_path"),
-                        required_string("compiler")
-                    };
+                        required_string("compiler")};
                 }
-
 
                 // =====================================
                 // AUTOMATED TESTING
@@ -862,10 +784,8 @@ router.add_route(
 
                     payload = TestingPayload{
                         required_string("test_command"),
-                        required_string("working_directory")
-                    };
+                        required_string("working_directory")};
                 }
-
 
                 // =====================================
                 // INVALID OPERATION
@@ -878,33 +798,27 @@ router.add_route(
                         "Bad Request",
                         "application/json",
 
-                        R"({"error":"Unsupported operation"})"
-                    };
+                        R"({"error":"Unsupported operation"})"};
                 }
-
 
                 // =====================================
                 // CREATE JOB SPECIFICATION
                 // =====================================
 
-               const string job_id = generate_job_id();
-
+                const string job_id = generate_job_id();
 
                 JobSpec spec{
                     job_id,
                     job_type,
                     JobPriority::NORMAL,
                     payload,
-                    3
-                };
-
+                    3};
 
                 // =====================================
                 // SUBMIT THROUGH SCHEDULER
                 // =====================================
 
                 auto job = scheduler.submit_job(spec);
-
 
                 // =====================================
                 // RETURN RESPONSE
@@ -916,127 +830,106 @@ router.add_route(
 
                     {"status", "SUBMITTED"},
 
-                    {"operation", operation}
-                };
+                    {"operation", operation}};
 
                 return HttpResponse{
                     202,
                     "Accepted",
                     "application/json",
-                    response.dump()
-                };
+                    response.dump()};
             }
-
 
             // Invalid JSON
 
-            catch (const json::parse_error&)
+            catch (const json::parse_error &)
             {
                 return HttpResponse{
                     400,
                     "Bad Request",
                     "application/json",
 
-                    R"({"error":"Invalid JSON"})"
-                };
+                    R"({"error":"Invalid JSON"})"};
             }
-
 
             // Invalid payload
 
-            catch (const invalid_argument& e)
+            catch (const invalid_argument &e)
             {
                 json response = {
-                    {"error", e.what()}
-                };
+                    {"error", e.what()}};
 
                 return HttpResponse{
                     400,
                     "Bad Request",
                     "application/json",
-                    response.dump()
-                };
+                    response.dump()};
             }
-
 
             // Other errors
 
-            catch (const exception& e)
+            catch (const exception &e)
             {
                 json response = {
-                    {"error", e.what()}
-                };
+                    {"error", e.what()}};
 
                 return HttpResponse{
                     500,
                     "Internal Server Error",
                     "application/json",
-                    response.dump()
-                };
+                    response.dump()};
             }
-        }
-    );
-
+        });
 
     // =================================================
     // GET /jobs/{id}
     // RETRIEVE INDIVIDUAL JOB
     // =================================================
 
- 
-router.add_param_route(
-    "GET",
-    "/jobs/{id}",
+    router.add_param_route(
+        "GET",
+        "/jobs/{id}",
 
-    [&scheduler](
-        const HttpRequest&,
-        const HttpRouter::Params& params
-    )
-    {
-        try
+        [&scheduler](
+            const HttpRequest &,
+            const HttpRouter::Params &params)
         {
-            string job_id = params.at("id");
-
-            // Retrieve the job from MySQL using its ID.
-            auto job = scheduler.get_historical_job(job_id);
-
-            if (!job.has_value())
+            try
             {
+                string job_id = params.at("id");
+
+                // Retrieve the job from MySQL using its ID.
+                auto job = scheduler.get_historical_job(job_id);
+
+                if (!job.has_value())
+                {
+                    return HttpResponse{
+                        404,
+                        "Not Found",
+                        "application/json",
+                        R"({"error":"Job not found"})"};
+                }
+
+                json response = persisted_job_to_json(
+                    job.value());
+
                 return HttpResponse{
-                    404,
-                    "Not Found",
+                    200,
+                    "OK",
                     "application/json",
-                    R"({"error":"Job not found"})"
-                };
+                    response.dump()};
             }
+            catch (const exception &e)
+            {
+                json response = {
+                    {"error", e.what()}};
 
-            json response = persisted_job_to_json(
-                job.value()
-            );
-
-            return HttpResponse{
-                200,
-                "OK",
-                "application/json",
-                response.dump()
-            };
-        }
-        catch (const exception& e)
-        {
-            json response = {
-                {"error", e.what()}
-            };
-
-            return HttpResponse{
-                500,
-                "Internal Server Error",
-                "application/json",
-                response.dump()
-            };
-        }
-    }
-);
-
+                return HttpResponse{
+                    500,
+                    "Internal Server Error",
+                    "application/json",
+                    response.dump()};
+            }
+        });
 
     // =================================================
     // DELETE /jobs/{id}
@@ -1048,14 +941,12 @@ router.add_param_route(
         "/jobs/{id}",
 
         [&scheduler](
-            const HttpRequest&,
-            const HttpRouter::Params& params
-        )
+            const HttpRequest &,
+            const HttpRouter::Params &params)
         {
             string id = params.at("id");
 
             auto job = scheduler.get_job(id);
-
 
             // Job does not exist
 
@@ -1066,10 +957,8 @@ router.add_param_route(
                     "Not Found",
                     "application/json",
 
-                    R"({"error":"Job not found"})"
-                };
+                    R"({"error":"Job not found"})"};
             }
-
 
             // Attempt cancellation
 
@@ -1080,30 +969,23 @@ router.add_param_route(
                     "Conflict",
                     "application/json",
 
-                    R"({"error":"Job cannot be cancelled; it may already be running or finished"})"
-                };
+                    R"({"error":"Job cannot be cancelled; it may already be running or finished"})"};
             }
-
 
             json response = {
 
                 {"job_id", id},
 
-                {"status", "CANCELLED"}
-            };
+                {"status", "CANCELLED"}};
 
             return HttpResponse{
                 200,
                 "OK",
                 "application/json",
-                response.dump()
-            };
-        }
-    );
-
+                response.dump()};
+        });
 
     cout << "\nAll API routes registered successfully!\n";
-
 
     // =================================================
     // 11. ACCEPT CLIENT CONNECTIONS
@@ -1116,13 +998,10 @@ router.add_param_route(
         socklen_t client_len =
             sizeof(client_addr);
 
-
         int client_fd = accept(
             server_fd,
-            (sockaddr*)&client_addr,
-            &client_len
-        );
-
+            (sockaddr *)&client_addr,
+            &client_len);
 
         if (client_fd == -1)
         {
@@ -1134,11 +1013,9 @@ router.add_param_route(
             continue;
         }
 
-
         cout << "\nClient connected: "
              << inet_ntoa(client_addr.sin_addr)
              << "\n";
-
 
         // =============================================
         // RECEIVE HTTP REQUEST
@@ -1158,7 +1035,6 @@ router.add_param_route(
 
         bool headers_received = false;
 
-
         while (true)
         {
             if (raw_request.size() >= MAX_REQUEST_SIZE)
@@ -1168,14 +1044,11 @@ router.add_param_route(
                 break;
             }
 
-
             ssize_t bytes = recv(
                 client_fd,
                 buffer,
                 sizeof(buffer),
-                0
-            );
-
+                0);
 
             if (bytes == -1)
             {
@@ -1189,16 +1062,12 @@ router.add_param_route(
                 break;
             }
 
-
             if (bytes == 0)
                 break;
 
-
             raw_request.append(
                 buffer,
-                static_cast<size_t>(bytes)
-            );
-
+                static_cast<size_t>(bytes));
 
             // =========================================
             // CHECK HTTP HEADERS
@@ -1209,33 +1078,26 @@ router.add_param_route(
                 size_t header_end =
                     raw_request.find("\r\n\r\n");
 
-
                 if (header_end != string::npos)
                 {
                     headers_received = true;
 
                     HttpRequest temp_request;
 
-
                     if (!parse_http_request(
                             raw_request,
-                            temp_request
-                        ))
+                            temp_request))
                     {
                         invalid_length = true;
 
                         break;
                     }
 
-
                     auto it =
                         temp_request.headers.find(
-                            "content-length"
-                        );
-
+                            "content-length");
 
                     size_t body_length = 0;
-
 
                     if (it != temp_request.headers.end())
                     {
@@ -1246,22 +1108,19 @@ router.add_param_route(
                             unsigned long long value =
                                 stoull(it->second, &pos);
 
-
                             if (
                                 pos != it->second.size() ||
-                                value > MAX_REQUEST_SIZE
-                            )
+                                value > MAX_REQUEST_SIZE)
                             {
                                 invalid_length = true;
 
                                 break;
                             }
 
-
                             body_length =
                                 static_cast<size_t>(value);
                         }
-                        catch (const exception&)
+                        catch (const exception &)
                         {
                             invalid_length = true;
 
@@ -1269,12 +1128,10 @@ router.add_param_route(
                         }
                     }
 
-
                     expected_size =
                         header_end + 4 + body_length;
                 }
             }
-
 
             // =========================================
             // CHECK COMPLETE REQUEST
@@ -1282,13 +1139,11 @@ router.add_param_route(
 
             if (
                 headers_received &&
-                raw_request.size() >= expected_size
-            )
+                raw_request.size() >= expected_size)
             {
                 break;
             }
         }
-
 
         // =============================================
         // HANDLE REQUEST RECEIVING ERRORS
@@ -1300,8 +1155,7 @@ router.add_param_route(
                 client_fd,
                 413,
                 "Payload Too Large",
-                "Request too large"
-            );
+                "Request too large");
         }
 
         else if (invalid_length)
@@ -1310,8 +1164,7 @@ router.add_param_route(
                 client_fd,
                 400,
                 "Bad Request",
-                "Invalid HTTP request or Content-Length"
-            );
+                "Invalid HTTP request or Content-Length");
         }
 
         else if (receive_error)
@@ -1320,8 +1173,7 @@ router.add_param_route(
                 client_fd,
                 500,
                 "Internal Server Error",
-                "Failed to receive request"
-            );
+                "Failed to receive request");
         }
 
         else if (!headers_received)
@@ -1330,8 +1182,7 @@ router.add_param_route(
                 client_fd,
                 400,
                 "Bad Request",
-                "Incomplete HTTP headers"
-            );
+                "Incomplete HTTP headers");
         }
 
         else if (raw_request.size() < expected_size)
@@ -1340,8 +1191,7 @@ router.add_param_route(
                 client_fd,
                 400,
                 "Bad Request",
-                "Incomplete HTTP request body"
-            );
+                "Incomplete HTTP request body");
         }
 
         else
@@ -1352,18 +1202,15 @@ router.add_param_route(
 
             HttpRequest request;
 
-
             if (!parse_http_request(
                     raw_request,
-                    request
-                ))
+                    request))
             {
                 send_response(
                     client_fd,
                     400,
                     "Bad Request",
-                    "Invalid HTTP request"
-                );
+                    "Invalid HTTP request");
             }
 
             else
@@ -1379,22 +1226,19 @@ router.add_param_route(
                 cout << "Version : "
                      << request.version << "\n";
 
-
                 cout << "\nHeaders:\n";
 
-                for (const auto& [key, value] : request.headers)
+                for (const auto &[key, value] : request.headers)
                 {
                     cout << key << " : "
                          << value << "\n";
                 }
-
 
                 cout << "\nBody:\n";
 
                 cout << request.body << "\n";
 
                 cout << "==================================\n";
-
 
                 // =====================================
                 // ROUTE DISPATCH
@@ -1403,18 +1247,15 @@ router.add_param_route(
                 HttpResponse response =
                     router.dispatch(request);
 
-
                 // =====================================
                 // SEND RESPONSE TO CLIENT
                 // =====================================
 
                 send_response(
                     client_fd,
-                    response
-                );
+                    response);
             }
         }
-
 
         // =============================================
         // CLOSE CLIENT CONNECTION
@@ -1424,7 +1265,6 @@ router.add_param_route(
 
         cout << "Client disconnected.\n";
     }
-
 
     // Server socket cleanup (normally reached only
     // if the accept loop is changed to terminate).

@@ -10,6 +10,8 @@
 
 #include <cppconn/connection.h>
 
+#include "core/job_result.h"
+
 // ==========================================
 // PERSISTED JOB RECORD
 // Represents a job retrieved from MySQL
@@ -27,11 +29,20 @@ struct PersistedJob
     std::string output;
     std::string error;
 
+    // Execution result information
+    std::optional<int> exit_code;
+    std::optional<long long> numeric_result;
+
+    std::string standard_error;
+    std::vector<std::string> output_files;
+
+    // Execution tracking
     int attempt_count = 0;
     int max_attempts = 3;
 
     std::string worker_id;
 
+    // Timestamps
     std::string created_at;
     std::string started_at;
     std::string completed_at;
@@ -60,27 +71,26 @@ public:
 
     // Insert a newly submitted job
     void insert_job(
-        const std::string& job_id,
-        const std::string& job_type,
-        const std::string& status,
+        const std::string &job_id,
+        const std::string &job_type,
+        const std::string &status,
         int priority,
-        const std::string& payload,
+        const std::string &payload,
         int max_attempts
     );
 
     // Update job when a worker picks it up
     void update_job_running(
-        const std::string& job_id,
-        const std::string& worker_id,
+        const std::string &job_id,
+        const std::string &worker_id,
         int attempt_count
     );
 
     // Update job after execution finishes or enters retrying state
     void update_job_finished(
-        const std::string& job_id,
-        const std::string& status,
-        const std::string& output,
-        const std::string& error
+        const std::string &job_id,
+        const std::string &status,
+        const JobExecutionResult *result
     );
 
     // Retrieve all jobs from MySQL
@@ -88,11 +98,11 @@ public:
 
     // Retrieve one job using its ID
     std::optional<PersistedJob> get_job(
-        const std::string& job_id
+        const std::string &job_id
     );
 
     // Delete a job record (retained for explicit deletion use)
-    void delete_job(const std::string& job_id);
+    void delete_job(const std::string &job_id);
 
     // Test database connection
     void test_connection();

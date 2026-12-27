@@ -5,7 +5,8 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <mutex>
-
+#include <cppconn/datatype.h>
+#include <nlohmann/json.hpp>
 #include <mysql_driver.h>
 #include <cppconn/statement.h>
 #include <cppconn/prepared_statement.h>
@@ -13,7 +14,7 @@
 #include <cppconn/exception.h>
 
 using namespace std;
-
+using json = nlohmann::json;
 // =========================================
 // HELPER: READ NULLABLE STRING
 // =========================================
@@ -28,6 +29,46 @@ static string get_nullable_string(
     }
 
     return res->getString(column);
+}
+
+// =========================================
+// HELPER: READ OUTPUT FILES FROM MYSQL
+// =========================================
+
+static vector<string> get_output_files(
+    sql::ResultSet *res,
+    unsigned int column)
+{
+    vector<string> output_files;
+
+    if (res->isNull(column))
+    {
+        return output_files;
+    }
+
+    string files_json = res->getString(column);
+
+    if (files_json.empty())
+    {
+        return output_files;
+    }
+
+    try
+    {
+        json files = json::parse(files_json);
+
+        if (files.is_array())
+        {
+            output_files = files.get<vector<string>>();
+        }
+    }
+    catch (const json::exception &e)
+    {
+        cerr << "Invalid output_files JSON: "
+             << e.what() << endl;
+    }
+
+    return output_files;
 }
 
 // =========================================
@@ -187,10 +228,9 @@ void Database::update_job_running(
 // =========================================
 
 void Database::update_job_finished(
-    const string &job_id,
-    const string &status,
-    const string &output,
-    const string &error)
+    const string& job_id,
+    const string& status,
+    const JobExecutionResult* result)
 {
     lock_guard<mutex> lock(database_mutex);
 
@@ -207,6 +247,10 @@ void Database::update_job_finished(
                 "status = ?, "
                 "output = ?, "
                 "error = ?, "
+                "exit_code = ?, "
+                "numeric_result = ?, "
+                "standard_error = ?, "
+                "output_files = ?, "
                 "completed_at = CASE "
                 "WHEN ? IN ('SUCCEEDED', 'FAILED', 'CANCELLED') "
                 "THEN CURRENT_TIMESTAMP "
@@ -214,22 +258,60 @@ void Database::update_job_finished(
                 "WHERE job_id = ?"));
 
         stmt->setString(1, status);
-        stmt->setString(2, output);
-        stmt->setString(3, error);
-        stmt->setString(4, status);
-        stmt->setString(5, job_id);
+
+        if (result != nullptr)
+        {
+            stmt->setString(2, result->output);
+            stmt->setString(3, result->error);
+
+            stmt->setInt(4, result->exit_code);
+
+            if (result->numeric_result.has_value())
+            {
+                stmt->setInt64(5, *result->numeric_result);
+            }
+            else
+            {
+                stmt->setNull(5, sql::DataType::BIGINT);
+            }
+
+            stmt->setString(6, result->standard_error);
+
+            json output_files = result->output_files;
+            stmt->setString(7, output_files.dump());
+        }
+        else
+        {
+            stmt->setString(2, "");
+            stmt->setString(3, "");
+
+            stmt->setNull(4, sql::DataType::INTEGER);
+            stmt->setNull(5, sql::DataType::BIGINT);
+
+            stmt->setString(6, "");
+
+            stmt->setString(7, "[]");
+        }
+
+        stmt->setString(8, status);
+        stmt->setString(9, job_id);
 
         stmt->executeUpdate();
 
         cout << "Job updated in MySQL: "
              << job_id << " [" << status << "]" << endl;
     }
-    catch (sql::SQLException &e)
+    catch (sql::SQLException& e)
     {
         throw runtime_error(
             string("Failed to update finished job: ") + e.what());
     }
 }
+
+// =========================================
+// RETRIEVE ALL JOBS FROM MYSQL
+// =========================================
+
 
 // =========================================
 // RETRIEVE ALL JOBS FROM MYSQL
@@ -256,13 +338,18 @@ vector<PersistedJob> Database::get_all_jobs()
                 "SELECT "
                 "job_id, job_type, status, priority, payload, "
                 "output, error, attempt_count, max_attempts, "
-                "created_at, started_at, completed_at, worker_id "
+                "created_at, started_at, completed_at, worker_id, "
+                "exit_code, numeric_result, standard_error, output_files "
                 "FROM jobs "
                 "ORDER BY created_at DESC, job_id DESC"));
 
         while (res->next())
         {
             PersistedJob job;
+
+            // ----------------------------------
+            // 1. BASIC JOB INFORMATION
+            // ----------------------------------
 
             job.job_id = res->getString(1);
             job.job_type = res->getString(2);
@@ -273,14 +360,52 @@ vector<PersistedJob> Database::get_all_jobs()
             job.output = get_nullable_string(res.get(), 6);
             job.error = get_nullable_string(res.get(), 7);
 
+            // ----------------------------------
+            // 2. EXECUTION TRACKING
+            // ----------------------------------
+
             job.attempt_count = res->getInt(8);
             job.max_attempts = res->getInt(9);
+
+            // ----------------------------------
+            // 3. TIMESTAMPS AND WORKER
+            // ----------------------------------
 
             job.created_at = get_nullable_string(res.get(), 10);
             job.started_at = get_nullable_string(res.get(), 11);
             job.completed_at = get_nullable_string(res.get(), 12);
 
             job.worker_id = get_nullable_string(res.get(), 13);
+
+            // ----------------------------------
+            // 4. EXECUTION RESULT INFORMATION
+            // ----------------------------------
+
+            if (!res->isNull(14))
+            {
+                job.exit_code = res->getInt(14);
+            }
+            else
+            {
+                job.exit_code.reset();
+            }
+
+            if (!res->isNull(15))
+            {
+                job.numeric_result = res->getInt64(15);
+            }
+            else
+            {
+                job.numeric_result.reset();
+            }
+
+            job.standard_error = get_nullable_string(res.get(), 16);
+
+            job.output_files = get_output_files(res.get(), 17);
+
+            // ----------------------------------
+            // 5. ADD JOB TO VECTOR
+            // ----------------------------------
 
             jobs.push_back(job);
         }
@@ -293,6 +418,12 @@ vector<PersistedJob> Database::get_all_jobs()
             string("Failed to retrieve jobs from MySQL: ") + e.what());
     }
 }
+
+
+// =========================================
+// RETRIEVE ONE JOB USING ITS ID
+// =========================================
+
 
 // =========================================
 // RETRIEVE ONE JOB USING ITS ID
@@ -315,7 +446,8 @@ optional<PersistedJob> Database::get_job(
                 "SELECT "
                 "job_id, job_type, status, priority, payload, "
                 "output, error, attempt_count, max_attempts, "
-                "created_at, started_at, completed_at, worker_id "
+                "created_at, started_at, completed_at, worker_id, "
+                "exit_code, numeric_result, standard_error, output_files "
                 "FROM jobs "
                 "WHERE job_id = ?"));
 
@@ -331,6 +463,10 @@ optional<PersistedJob> Database::get_job(
 
         PersistedJob job;
 
+        // ----------------------------------
+        // 1. BASIC JOB INFORMATION
+        // ----------------------------------
+
         job.job_id = res->getString(1);
         job.job_type = res->getString(2);
         job.status = res->getString(3);
@@ -340,14 +476,48 @@ optional<PersistedJob> Database::get_job(
         job.output = get_nullable_string(res.get(), 6);
         job.error = get_nullable_string(res.get(), 7);
 
+        // ----------------------------------
+        // 2. EXECUTION TRACKING
+        // ----------------------------------
+
         job.attempt_count = res->getInt(8);
         job.max_attempts = res->getInt(9);
+
+        // ----------------------------------
+        // 3. TIMESTAMPS AND WORKER
+        // ----------------------------------
 
         job.created_at = get_nullable_string(res.get(), 10);
         job.started_at = get_nullable_string(res.get(), 11);
         job.completed_at = get_nullable_string(res.get(), 12);
 
         job.worker_id = get_nullable_string(res.get(), 13);
+
+        // ----------------------------------
+        // 4. EXECUTION RESULT INFORMATION
+        // ----------------------------------
+
+        if (!res->isNull(14))
+        {
+            job.exit_code = res->getInt(14);
+        }
+        else
+        {
+            job.exit_code.reset();
+        }
+
+        if (!res->isNull(15))
+        {
+            job.numeric_result = res->getInt64(15);
+        }
+        else
+        {
+            job.numeric_result.reset();
+        }
+
+        job.standard_error = get_nullable_string(res.get(), 16);
+
+        job.output_files = get_output_files(res.get(), 17);
 
         return job;
     }
@@ -357,6 +527,7 @@ optional<PersistedJob> Database::get_job(
             string("Failed to retrieve job from MySQL: ") + e.what());
     }
 }
+
 
 // =========================================
 // DELETE JOB

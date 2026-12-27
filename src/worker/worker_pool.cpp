@@ -126,7 +126,7 @@ void WorkerPool::worker_loop(size_t worker_number)
 
         // Helper: persist only states that represent a completed attempt
         // or a terminal job state.
-        auto persist_job_state = [&](const string &output, const string &error)
+        auto persist_job_state = [&](const JobExecutionResult *result)
         {
             if (database == nullptr)
             {
@@ -137,25 +137,25 @@ void WorkerPool::worker_loop(size_t worker_number)
 
             switch (job->get_status())
             {
-                case JobStatus::RETRYING:
-                    status = "RETRYING";
-                    break;
+            case JobStatus::RETRYING:
+                status = "RETRYING";
+                break;
 
-                case JobStatus::SUCCEEDED:
-                    status = "SUCCEEDED";
-                    break;
+            case JobStatus::SUCCEEDED:
+                status = "SUCCEEDED";
+                break;
 
-                case JobStatus::FAILED:
-                    status = "FAILED";
-                    break;
+            case JobStatus::FAILED:
+                status = "FAILED";
+                break;
 
-                case JobStatus::CANCELLED:
-                    status = "CANCELLED";
-                    break;
+            case JobStatus::CANCELLED:
+                status = "CANCELLED";
+                break;
 
-                default:
-                    // Do not overwrite the database with an incorrect state.
-                    return;
+            default:
+                // Do not overwrite the database with an incorrect state.
+                return;
             }
 
             try
@@ -164,8 +164,7 @@ void WorkerPool::worker_loop(size_t worker_number)
                 database->update_job_finished(
                     job->get_spec().id,
                     status,
-                    output,
-                    error);
+                    result);
             }
             catch (const exception &e)
             {
@@ -175,10 +174,13 @@ void WorkerPool::worker_loop(size_t worker_number)
             }
         };
 
-        // Skip cancelled jobs
+        // ==========================================
+        // SKIP CANCELLED JOBS
+        // ==========================================
+
         if (job->get_status() == JobStatus::CANCELLED)
         {
-            persist_job_state("", job->get_error());
+            persist_job_state(nullptr);
 
             {
                 lock_guard<mutex> lock(pool_mutex);
@@ -256,21 +258,20 @@ void WorkerPool::worker_loop(size_t worker_number)
             // 4. SAVE RESULT / STATUS TO MYSQL
             // ----------------------------------
 
-            string output = result.output;
-
-            // Save numeric results if normal output is empty.
-            if (output.empty() && result.numeric_result.has_value())
+            // Save numeric results in output if normal output is empty.
+            if (result.output.empty() && result.numeric_result.has_value())
             {
-                output = to_string(*result.numeric_result);
+                result.output = to_string(*result.numeric_result);
             }
 
-            persist_job_state(output, result.error);
+            persist_job_state(&result);
         }
         catch (const exception &e)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
                 JobExecutionResult result;
+
                 result.exit_code = 1;
                 result.error = e.what();
 
@@ -281,25 +282,34 @@ void WorkerPool::worker_loop(size_t worker_number)
                  << job->get_spec().id
                  << " | " << e.what() << "\n";
 
-            // Persist only if mark_failed() moved the job to
-            // RETRYING or FAILED. Other states are left unchanged.
-            persist_job_state("", job->get_error());
+            // Retrieve the result stored inside the Job.
+            // This also handles the case where mark_failed()
+            // moved the job to RETRYING.
+            auto job_result = job->get_result();
+
+            persist_job_state(
+                job_result ? &job_result.value() : nullptr);
         }
         catch (...)
         {
             if (job->get_status() == JobStatus::RUNNING)
             {
                 JobExecutionResult result;
+
                 result.exit_code = 1;
                 result.error = "Unknown execution error";
 
                 job->mark_failed(result);
             }
 
-            cerr << worker_id << " encountered an unknown error\n";
+            cerr << worker_id
+                 << " encountered an unknown error\n";
 
-            // The unknown-exception path must also update MySQL.
-            persist_job_state("", job->get_error());
+            // Retrieve the result stored inside the Job.
+            auto job_result = job->get_result();
+
+            persist_job_state(
+                job_result ? &job_result.value() : nullptr);
         }
 
         // ----------------------------------

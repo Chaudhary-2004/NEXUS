@@ -1,4 +1,4 @@
-#include<iostream>
+#include <iostream>
 #include "scheduler/job_scheduler.h"
 #include "core/job.h"
 
@@ -210,11 +210,15 @@ shared_ptr<Job> JobScheduler::submit_job(const JobSpec &spec)
         {
             try
             {
+                JobExecutionResult result;
+
+                result.exit_code = 1;
+                result.error = string("Job submission failed: ") + e.what();
+
                 database->update_job_finished(
                     spec.id,
                     "FAILED",
-                    "",
-                    string("Job submission failed: ") + e.what());
+                    &result);
             }
             catch (const exception &db_error)
             {
@@ -236,11 +240,15 @@ shared_ptr<Job> JobScheduler::submit_job(const JobSpec &spec)
         {
             try
             {
+                JobExecutionResult result;
+
+                result.exit_code = 1;
+                result.error = "Job submission failed due to an unknown error";
+
                 database->update_job_finished(
                     spec.id,
                     "FAILED",
-                    "",
-                    "Job submission failed due to an unknown error");
+                    &result);
             }
             catch (...)
             {
@@ -282,20 +290,17 @@ vector<shared_ptr<Job>> JobScheduler::get_all_jobs() const
     return result;
 }
 
-
 // ==========================================
 // RETRIEVE ONE JOB FROM MYSQL HISTORY
 // ==========================================
 
 optional<PersistedJob> JobScheduler::get_historical_job(
-    const string& id
-)
+    const string &id)
 {
     if (database == nullptr)
     {
         throw runtime_error(
-            "Historical job retrieval requires a database connection"
-        );
+            "Historical job retrieval requires a database connection");
     }
 
     return database->get_job(id);
@@ -310,13 +315,11 @@ vector<PersistedJob> JobScheduler::get_job_history()
     if (database == nullptr)
     {
         throw runtime_error(
-            "Historical job retrieval requires a database connection"
-        );
+            "Historical job retrieval requires a database connection");
     }
 
     return database->get_all_jobs();
 }
-
 
 // Cancel a job
 bool JobScheduler::cancel_job(const string &id)
